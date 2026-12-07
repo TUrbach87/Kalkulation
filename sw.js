@@ -1,5 +1,5 @@
-// Bauteilkalkulation – Offline-Speicher. Version 87d86a2062
-const CACHE = "kalkulation-87d86a2062";
+// Bauteilkalkulation – Offline-Speicher. Version 4ec7249647
+const CACHE = "kalkulation-4ec7249647";
 const FILES = ["./", "index.html", "manifest.webmanifest", "favicon.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-192.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
