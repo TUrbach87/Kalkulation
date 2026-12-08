@@ -998,7 +998,7 @@ const TYPES = {
       { h: "Grundplatte" },
       { k: "L", l: "Breite Grundplatte", t: "num", unit: "mm", def: 1400 },
       { k: "B", l: "Tiefe Grundplatte", t: "num", unit: "mm", def: 900 },
-      { k: "gMat", l: "Grundplatten-Material", t: "mat", art: "Platte", noLayer: true, def: () => pickPlate(19, 22), wide: true },
+      { k: "gMat", l: "Grundplatten-Material", t: "mat", art: "Platte", def: () => pickPlate(19, 22), wide: true },
       { k: "aOn", l: "Ausschnitt in der Grundplatte", t: "chk", def: true, wide: true },
       { k: "aB", l: "Ausschnitt Breite", t: "num", unit: "mm", def: 700, show: p => p.v.aOn !== false },
       { k: "aT", l: "Ausschnitt Tiefe", t: "num", unit: "mm", def: 400, show: p => p.v.aOn !== false },
@@ -1019,13 +1019,13 @@ const TYPES = {
       { k: "rsVo", l: "vorne", t: "num", unit: "mm", def: 0 },
       { k: "rsHi", l: "hinten", t: "num", unit: "mm", def: 0 },
       { h: "Material Haube" },
-      { k: "sMat", l: "Seitenspanten", t: "mat", art: "Platte", noLayer: true, def: () => pickPlate(16, 19), wide: true },
-      { k: "dMat", l: "Deckplatte", t: "mat", art: "Platte", noLayer: true, def: () => pickPlate(10, 16), wide: true },
-      { k: "rMat", l: "Rückwand", t: "mat", art: "Platte", noLayer: true, def: () => pickPlate(10, 16), wide: true },
+      { k: "sMat", l: "Seitenspanten", t: "mat", art: "Platte", def: () => pickPlate(16, 19), wide: true },
+      { k: "dMat", l: "Deckplatte", t: "mat", art: "Platte", def: () => pickPlate(10, 16), wide: true },
+      { k: "rMat", l: "Rückwand", t: "mat", art: "Platte", def: () => pickPlate(10, 16), wide: true },
       { h: "Verbindungen (stumpf oder Gehrung)" },
-      { k: "jDS", l: "Deckplatte – Seitenspanten", t: "sel", opts: [["auf", "stumpf – Deckplatte liegt auf den Seitenspanten"], ["zwischen", "stumpf – Deckplatte zwischen den Seitenspanten"], ["gehrung", "auf Gehrung"]], def: "auf", wide: true },
+      { k: "jDS", l: "Deckplatte – Seitenspanten", t: "sel", opts: [["auf", "stumpf – Deckplatte liegt auf den Seitenspanten"], ["gehrung", "auf Gehrung"]], def: "auf", wide: true },
       { k: "jRS", l: "Rückwand – Seitenspanten", t: "sel", opts: [["zwischen", "stumpf – Rückwand zwischen den Seitenspanten"], ["hinter", "stumpf – Rückwand hinter den Seitenspanten"], ["gehrung", "auf Gehrung"]], def: "zwischen", wide: true },
-      { k: "jRD", l: "Rückwand – Deckplatte", t: "sel", opts: [["auf", "stumpf – Deckplatte liegt auf der Rückwand"], ["bisoben", "stumpf – Rückwand bis oben, Deckplatte davor"], ["gehrung", "auf Gehrung"]], def: "auf", wide: true },
+      { k: "jRD", l: "Rückwand – Deckplatte", t: "sel", opts: [["auf", "stumpf – Deckplatte liegt auf der Rückwand"], ["gehrung", "auf Gehrung"]], def: "auf", wide: true },
     ],
     basis: () => 1,
     dims: (p, g) => `${fmt(g("L"))} × ${fmt(g("B"))} mm · Höhe ${fmt(g("Hv"))}${p.v.ok !== "gerade" ? " → " + fmt(g("Hh")) : ""} mm`,
@@ -1082,7 +1082,8 @@ function newPosition(typ, bauart, variant) {
 // fehlende Werte (z. B. neue Felder in alten Projekten) mit der Vorgabe füllen
 function ensureDefaults(p) {
   p.v = p.v || {}; p.hours = p.hours || {}; p.extra = p.extra || []; p.parts = p.parts || [];
-  if (p.typ === "flaeche" && p.bauart !== "boden") p.bauart = "boden";            // Verkleidung / Plattenfläche gibt es nicht mehr
+  if (p.typ === "flaeche" && p.bauart !== "boden") p.bauart = "boden";
+  if (p.typ === "souffleur") { if (p.v.jDS === "zwischen") p.v.jDS = "auf"; if (p.v.jRD === "bisoben") p.v.jRD = "auf"; }   // entfernte Verbindungsarten            // Verkleidung / Plattenfläche gibt es nicht mehr
   if (p.typ === "flaeche" && (p.v.uN !== undefined || p.v.uA !== undefined)) {      // früher: Anzahl / Abstand Latten → Lattenanzahl längs
     if (p.v.uNL === undefined) p.v.uNL = p.v.uN ?? ""; delete p.v.uN; delete p.v.uA;
   }
@@ -1199,15 +1200,20 @@ const EXTRAS = [
   { k: "cad.st", typ: ["cad"], t: "Stangen / Latten (je Stück)", u: "Stück", step: "herst" },
   { k: "cad.stM", typ: ["cad"], t: "Stangen / Latten (je m)", u: "m", step: "herst" },
   { k: "cad.sonder", typ: ["cad"], t: "Sonderformen (je Stück)", u: "Stück", step: "cncf" },
+  { k: "souf.grM2", typ: ["souffleur"], t: "Grundplatte (je m²)", u: "m²", step: "herst" },
   { k: "souf.aus", typ: ["souffleur"], t: "Ausschnitt Grundplatte (je Stück)", u: "Stück", step: "cncf" },
+  { k: "souf.ausM2", typ: ["souffleur"], t: "Ausschnitt Grundplatte (je m²)", u: "m²", step: "cncf" },
   { k: "souf.ausM", typ: ["souffleur"], t: "Ausschnitt Grundplatte, Kontur (je lfm)", u: "lfm", step: "cncf" },
   { k: "souf.spant", typ: ["souffleur"], t: "Seitenspanten (je Stück)", u: "Stück", step: "herst" },
+  { k: "souf.spantM2", typ: ["souffleur"], t: "Seitenspanten (je m²)", u: "m²", step: "herst" },
   { k: "souf.deck", typ: ["souffleur"], t: "Deckplatte (je Stück)", u: "Stück", step: "herst" },
+  { k: "souf.deckM2", typ: ["souffleur"], t: "Deckplatte (je m²)", u: "m²", step: "herst" },
   { k: "souf.bieg", typ: ["souffleur"], t: "Deckplatte biegen (je Stück)", u: "Stück", step: "herst" },
   { k: "souf.rw", typ: ["souffleur"], t: "Rückwand (je Stück)", u: "Stück", step: "herst" },
+  { k: "souf.rwM2", typ: ["souffleur"], t: "Rückwand (je m²)", u: "m²", step: "herst" },
   { k: "souf.geh", typ: ["souffleur"], t: "Gehrungen (je m)", u: "m", step: "herst" },
   { k: "roll", typ: ["flaeche", "podest"], t: "Röllchenverbindung (Hohlkehle fräsen)", u: "m", step: "cncf", def: 1.5 },
-  { k: "lagen", typ: ["wand", "podest", "treppe", "flaeche", "keil"], t: "zusätzliche Plattenlagen", u: "m²", step: "herst", parts: /Lage [23]/, mode: "m2" },
+  { k: "lagen", typ: ["wand", "podest", "treppe", "flaeche", "keil", "souffleur"], t: "zusätzliche Plattenlagen", u: "m²", step: "herst", parts: /Lage [23]/, mode: "m2" },
 ];
 const EXTRA = Object.fromEntries(EXTRAS.map(x => [x.k, x]));
 // Reihenfolge der Zusatzfunktionen (verschiebbar); neue Funktionen hinter ihren Vorgänger in EXTRAS
@@ -3138,7 +3144,7 @@ function dxfSideViews(p, g, D, U, DLs) {
 // Koordinaten: x = Breite (links → rechts), y = Tiefe (vorne → hinten), z = Höhe ab Oberkante Grundplatte
 function soufGeo(p, g) {
   const v = p.v, GL = g("L"), GT = g("B");
-  const tG = thick(matById(v.gMat)) || 19, tS = thick(matById(v.sMat)) || 19, tD = thick(matById(v.dMat)) || 12, tR = thick(matById(v.rMat)) || 12;
+  const tG = plateT(p, g, "gMat", 19), tS = plateT(p, g, "sMat", 19), tD = plateT(p, g, "dMat", 12), tR = plateT(p, g, "rMat", 12);   // mit allen Lagen
   const rs = k => Math.max(0, g(k) || 0);
   const xL = rs("rsLi"), xR = GL - rs("rsRe"), y0 = rs("rsVo"), y1 = GT - rs("rsHi");
   const BV = Math.max(0, xR - xL), HT = Math.max(0, y1 - y0);
@@ -3169,31 +3175,37 @@ function soufGeo(p, g) {
 }
 function soufCalc(p, g, o) {
   const v = p.v, S2 = soufGeo(p, g);
+  // Teil in allen Lagen (Lage 2/3 auf oder unter Lage 1); area = echte Fläche je Stück
+  const lay = (key, base, len, wid, qty, area) => {
+    const DL = deckLayers(p, g, key, key + "Lg");
+    for (const x of DL.list) {
+      const n0 = o.parts.length;
+      o.panel(DL.n > 1 ? `${base} – Lage ${x.nr}${x.nr > 1 ? (x.pos === "unten" ? " (unter Lage 1)" : " (auf Lage 1)") : ""}` : base, x.mat, len, wid, qty, false, { noLayer: true });
+      if (area) for (let k = n0; k < o.parts.length; k++) o.parts[k].area = area * o.parts[k].len * o.parts[k].wid / ((Math.round(len) * Math.round(wid)) || 1);
+    }
+    if (DL.n > 1) o.dim(`${base}: ${DL.n} Lagen, gesamt ${fmt(DL.total)} mm – ` + DL.list.slice().reverse().map(x => `${fmt(x.t)} mm ${matName(matById(x.mat))}`).join(" / ") + " (von oben/außen nach unten/innen)");
+  };
   if (!(S2.BV > 0 && S2.HT > 0 && S2.Hv > 0)) { o.note("Maße prüfen: Haube hat keine Größe."); return; }
   // Grundplatte mit Ausschnitt
   const aOn = v.aOn !== false, aB = Math.max(0, g("aB")), aT = Math.max(0, g("aT")), aR = Math.max(0, Math.min(g("aR") || 0, aB / 2, aT / 2));
   const aX = g("aX"), aV = Math.max(0, g("aV"));
   const aArea = aOn ? aB * aT - (4 - Math.PI) * aR * aR : 0, aPer = aOn ? 2 * (aB + aT) - 8 * aR + 2 * Math.PI * aR : 0;
-  const n0 = o.parts.length;
-  o.panel(aOn ? "Grundplatte mit Ausschnitt" : "Grundplatte", v.gMat, S2.GL, S2.GT, 1, false, { noLayer: true });
-  for (let k = n0; k < o.parts.length; k++) o.parts[k].area = (S2.GL * S2.GT - aArea) * o.parts[k].len * o.parts[k].wid / (S2.GL * S2.GT);
+  lay("gMat", aOn ? "Grundplatte mit Ausschnitt" : "Grundplatte", S2.GL, S2.GT, 1, S2.GL * S2.GT - aArea);
+  o.qty("souf.grM2", (S2.GL * S2.GT - aArea) / 1e6);
   if (aOn) {
     o.dim(`Ausschnitt ${fmt(aB)} × ${fmt(aT)} mm${aR ? `, Ecken R ${fmt(aR)}` : ""} – ${fmt(aX)} mm von links, ${fmt(aV)} mm von vorne`);
-    o.qty("souf.aus", 1); o.qty("souf.ausM", aPer / 1000);
+    o.qty("souf.aus", 1); o.qty("souf.ausM", aPer / 1000); o.qty("souf.ausM2", aArea / 1e6);
     if (aX + aB > S2.GL || aV + aT > S2.GT) o.note("Der Ausschnitt ragt über die Grundplatte hinaus – Maße prüfen.");
   }
   // Seitenspanten
-  const n1 = o.parts.length;
-  o.panel(S2.rect ? "Seitenspant" : "Seitenspant (Kontur per CNC)", v.sMat, Math.round(S2.spLen), Math.round(S2.spH), 2, false, { noLayer: true });
-  for (let k = n1; k < o.parts.length; k++) o.parts[k].area = S2.spArea * S2.spLen / (S2.sD || 1) * o.parts[k].len * o.parts[k].wid / (Math.round(S2.spLen) * Math.round(S2.spH) || 1);
-  o.qty("souf.spant", 2);
+  lay("sMat", S2.rect ? "Seitenspant" : "Seitenspant (Kontur per CNC)", Math.round(S2.spLen), Math.round(S2.spH), 2, S2.spArea * S2.spLen / (S2.sD || 1));
+  o.qty("souf.spant", 2); o.qty("souf.spantM2", 2 * S2.spArea * S2.spLen / (S2.sD || 1) / 1e6);
   // Deckplatte
-  const trap = Math.abs(S2.dWv - S2.dWh) > 1, n2 = o.parts.length;
-  o.panel(`Deckplatte${S2.geb ? " (gebogen)" : ""}${trap ? " (Trapez, Rohling)" : ""}`, v.dMat, Math.round(S2.dLen), Math.round(Math.max(S2.dWv, S2.dWh)), 1, false, { noLayer: true });
-  for (let k = n2; k < o.parts.length; k++) o.parts[k].area = S2.dLen * (S2.dWv + S2.dWh) / 2 * o.parts[k].len * o.parts[k].wid / (Math.round(S2.dLen) * Math.round(Math.max(S2.dWv, S2.dWh)) || 1);
-  o.qty("souf.deck", 1); if (S2.geb) o.qty("souf.bieg", 1);
+  const trap = Math.abs(S2.dWv - S2.dWh) > 1;
+  lay("dMat", `Deckplatte${S2.geb ? " (gebogen)" : ""}${trap ? " (Trapez, Rohling)" : ""}`, Math.round(S2.dLen), Math.round(Math.max(S2.dWv, S2.dWh)), 1, S2.dLen * (S2.dWv + S2.dWh) / 2);
+  o.qty("souf.deck", 1); o.qty("souf.deckM2", S2.dLen * (S2.dWv + S2.dWh) / 2 / 1e6); if (S2.geb) o.qty("souf.bieg", 1);
   // Rückwand
-  if (S2.rW > 0 && S2.rH > 0) { o.panel("Rückwand", v.rMat, Math.round(S2.rW), Math.round(S2.rH), 1, false, { noLayer: true }); o.qty("souf.rw", 1); }
+  if (S2.rW > 0 && S2.rH > 0) { lay("rMat", "Rückwand", Math.round(S2.rW), Math.round(S2.rH), 1, S2.rW * S2.rH); o.qty("souf.rw", 1); o.qty("souf.rwM2", S2.rW * S2.rH / 1e6); }
   if (S2.geh > 0) o.qty("souf.geh", S2.geh / 1000);
   const jt = { auf: "stumpf, Deckplatte liegt auf", zwischen: "stumpf, zwischen den Seitenspanten", hinter: "stumpf, Rückwand hinter den Seitenspanten", bisoben: "stumpf, Rückwand bis oben", gehrung: "Gehrung" };
   o.dim(`Haube ${fmt(S2.BV)}${S2.BH !== S2.BV ? ` → ${fmt(S2.BH)}` : ""} breit, ${fmt(S2.HT)} tief, Höhe vorne ${fmt(S2.Hv)}${S2.Hh !== S2.Hv ? `, hinten ${fmt(S2.Hh)}` : ""}${S2.geb ? `, Deckplatte gebogen (Stich ${fmt(S2.st)})` : ""} mm`);
@@ -3335,10 +3347,110 @@ function v3model(p, g) {
     // Rückwand
     const rx0 = S2.jRS === "zwischen" ? S2.xb0 + S2.tS : S2.xb0, rx1 = S2.jRS === "zwischen" ? S2.xb1 - S2.tS : S2.xb1;
     v3box(F, rx0, S2.y1 - S2.tR, z0, rx1, S2.y1, z0 + S2.rH, V3C.rueck, "platte");
+  } else if (p.typ === "podest") {
+    const v = p.v, G = podGeo(p, g), U = podUK(p, g), L = g("L"), B = g("B"), ft = G.ft;
+    const sAt = (x, y) => G.axis === "L" ? x : y;
+    const top = (x, y) => G.schr ? G.yTop(sAt(x, y)) : G.Hh, uk = (x, y) => top(x, y) - G.dv;
+    const slab = (xa, xb, ya, yb, bot, tp, col, k) => { if (xb - xa < .5 || yb - ya < .5) return;
+      const c = [[xa, ya], [xb, ya], [xb, yb], [xa, yb]]; v3hexa(F, [...c.map(([x, y]) => [x, y, bot(x, y)]), ...c.map(([x, y]) => [x, y, Math.max(bot(x, y) + .5, tp(x, y))])], col, k); };
+    // Deckplatte
+    slab(0, L, 0, B, (x, y) => top(x, y) - G.dv, top, V3C.platte, "platte");
+    // Füße
+    for (const f of podFeet(p, U.gu)) v3box(F, f.x0 + U.x0, f.y0 + U.y0, 0, f.x1 + U.x0, f.y1 + U.y0, ft, "#64748B", "fuss");
+    const flat = () => ft;
+    if (p.bauart === "latten") {
+      const PL = podLat(p, g), W = PL.W, Hh = PL.H, under = (x, y) => uk(x, y) - Hh;
+      const rails = (bot, tp) => {
+        slab(U.x0, U.x1, U.y0, U.y0 + W, bot, tp, V3C.latte, "latte"); slab(U.x0, U.x1, U.y1 - W, U.y1, bot, tp, V3C.latte, "latte");
+        slab(U.x0, U.x0 + W, U.y0 + W, U.y1 - W, bot, tp, V3C.latte, "latte"); slab(U.x1 - W, U.x1, U.y0 + W, U.y1 - W, bot, tp, V3C.latte, "latte");
+      };
+      rails(under, uk);
+      if (v.unten) rails(flat, (x, y) => ft + Hh);
+      const n = g("qN");
+      for (let i = 1; i <= n; i++) { const c = U.x0 + W / 2 + i * (U.Lu - W) / (n + 1); slab(c - W / 2, c + W / 2, U.y0 + W, U.y1 - W, under, uk, V3C.latte, "latte"); }
+      const z0 = ft + (v.unten ? Hh : 0);
+      for (const st of podStiele(p, U.gu, U.GU)) { const x = U.x0 + st.x, y = st.side === "v" ? U.y0 + W : U.y1 - W - PL.sd; v3box(F, x, y, z0, x + PL.sw, y + PL.sd, z0 + st.len, V3C.spant, "latte"); }
+    } else if (p.bauart === "platte") {
+      const t = plateT(p, g, "sMat") || 19, nL = Math.max(2, g("nL")), nQ = Math.max(2, g("nQ"));
+      for (let i = 0; i < nL; i++) { const c = U.y0 + t / 2 + i * (U.Bu - t) / (nL - 1); slab(U.x0, U.x1, c - t / 2, c + t / 2, flat, uk, V3C.spant, "spant"); }
+      for (let j = 0; j < nQ; j++) { const c = U.x0 + t / 2 + j * (U.Lu - t) / (nQ - 1); slab(c - t / 2, c + t / 2, U.y0 + t, U.y1 - t, flat, uk, V3C.spant, "spant"); }
+    } else {      // Metallzarge
+      const z = 40;
+      slab(U.x0, U.x1, U.y0, U.y0 + z, (x, y) => uk(x, y) - z, uk, "#94A3B8", "metall"); slab(U.x0, U.x1, U.y1 - z, U.y1, (x, y) => uk(x, y) - z, uk, "#94A3B8", "metall");
+      slab(U.x0, U.x0 + z, U.y0 + z, U.y1 - z, (x, y) => uk(x, y) - z, uk, "#94A3B8", "metall"); slab(U.x1 - z, U.x1, U.y0 + z, U.y1 - z, (x, y) => uk(x, y) - z, uk, "#94A3B8", "metall");
+    }
+    // Blenden (unter der Deckplatte, außen an der Unterkonstruktion)
+    if (v.blMat && p.bauart !== "zarge") {
+      const S2 = blSides(p), bt = U.bt || 12, z0 = () => 0;
+      if (S2.re) slab(U.bx0, U.bx1, U.by0, U.by0 + bt, z0, uk, V3C.rueck, "platte");
+      if (S2.li) slab(U.bx0, U.bx1, U.by1 - bt, U.by1, z0, uk, V3C.rueck, "platte");
+      if (S2.vo) slab(U.bx0, U.bx0 + bt, U.y0, U.y1, z0, uk, V3C.rueck, "platte");
+      if (S2.hi) slab(U.bx1 - bt, U.bx1, U.y0, U.y1, z0, uk, V3C.rueck, "platte");
+    }
+  } else if (p.typ === "keil") {
+    const K = keilGeo(p, g), v = p.v, map = (u, vv, w) => [u, w, vv];
+    if (p.bauart === "spanten") {
+      const cos = Math.cos(K.ang) || 1, dv = K.dt / cos, und = x => Math.max(0, K.yTop(x) - (x >= K.sl ? K.dt : dv));
+      const sp = [[0, 0], [K.Le, 0], [K.Le, und(K.Le)], [Math.min(K.sl, K.Le), und(Math.min(K.sl, K.Le))]];
+      const x0 = K.hv >= dv ? 0 : Math.min(K.sl, (dv - K.hv) / (K.rise || 1) * K.sl);
+      sp.push([x0, und(x0)]); if (x0 > 0) sp.push([x0, 0]);
+      const t = plateT(p, g, "sMat") || 19, n = Math.max(2, g("sN"));
+      for (let i = 0; i < n; i++) { const c = K.rsL + t / 2 + i * (K.Bi - t) / (n - 1); v3extrude(F, sp, c - t / 2, c + t / 2, map, V3C.spant, "spant"); }
+      if (K.hkD) v3box(F, K.Le, K.rsL, K.H - K.dt - K.hkH, K.Le + K.hkD, K.B - K.rsR, K.H - K.dt, "#0D9488", "latte");
+      const deck = [[0, K.hv], [0, Math.max(0, K.hv - dv)], [x0, und(x0)], [K.sl, K.H - dv], [K.L, K.H - K.dt], [K.L, K.H], [K.sl, K.H]];
+      v3extrude(F, deck, 0, K.B, map, V3C.platte, "platte");
+    } else {
+      const xs = y => K.rise ? Math.min(K.sl, Math.max(0, (y - K.hv) / K.rise * K.sl)) : 0;
+      for (const ly of K.layers) {
+        const pts = [[xs(ly.y0), ly.y0], [K.L, ly.y0], [K.L, ly.y1], [xs(ly.y1), ly.y1]];
+        if (ly.y0 < K.hv && ly.y1 > K.hv) pts.splice(3, 0, [0, K.hv]);
+        v3extrude(F, pts.filter((q, i, a) => i === 0 || Math.hypot(q[0] - a[i - 1][0], q[1] - a[i - 1][1]) > .1), 0, K.B, map, V3C.platte, "platte");
+      }
+    }
+  } else if (p.typ === "treppe") {
+    const md = treppeModel(p, g), v = p.v, B = g("B"), map = (u, vv, w) => [w, u, vv];
+    for (const t of md.treads) v3box(F, 0, t.x0, t.y0, B, t.x1, t.y1, V3C.platte, "platte");
+    for (const r of md.risers) v3box(F, 0, r.x0, r.y0, B, r.x1, r.y1, V3C.rueck, "platte");
+    for (const c of md.corners) v3box(F, md.rsL, c.x0, c.y0, B - md.rsR, c.x1, c.y1, V3C.latte, "latte");
+    if (md.foot) v3box(F, md.rsL, md.foot.x0, md.foot.y0, B - md.rsR, md.foot.x1, md.foot.y1, V3C.latte, "latte");
+    if (p.bauart === "holz") {
+      const holeP = h => h.poly ? h.poly : h.kreis ? v3circle(h.cx, h.cy, h.r, 28) : [[h.x0, h.y0], [h.x1, h.y0], [h.x1, h.y1], [h.x0, h.y1]];
+      for (const x of md.wx) {
+        v3extrude(F, md.wPoly, x, x + md.wt, map, V3C.spant, "spant");
+        for (const h of md.holes) { const P = holeP(h);
+          F.push({ p: P.map(([u, vv]) => [x - .6, u, vv]), n: [-1, 0, 0], c: V3C.loch, k: "loch" });
+          F.push({ p: P.map(([u, vv]) => [x + md.wt + .6, u, vv]), n: [1, 0, 0], c: V3C.loch, k: "loch" }); }
+      }
+      if (md.rw) v3box(F, md.rsL, md.XE, 0, B - md.rsR, md.XE + md.rw, md.rH, v.rTyp === "platte" ? V3C.rueck : V3C.latte, "platte");
+    } else {
+      const prof = [...md.prof, [md.XE, Math.max(0, md.H - md.tt - 1.3 * md.s)]];
+      v3extrude(F, prof, md.rsL, md.rsL + 40, map, "#94A3B8", "metall"); v3extrude(F, prof, B - md.rsR - 40, B - md.rsR, map, "#94A3B8", "metall");
+    }
+  } else if (p.typ === "wand") {
+    const md = wandModel(p, g), v = p.v, LY = wandLayers(p, g); let y = 0;
+    for (const l of LY) { l.y0 = y; l.y1 = y + l.d; y += l.d; }
+    const core = LY.find(l => l.k === "rahmen" || l.k === "spant"), lat = LY.filter(l => l.k === "latte"), pls = LY.filter(l => l.k === "platte");
+    const holes = md.Os.map(O => [O.x0, O.x1, O.y0, O.y1]);
+    const minus = (r, H) => { let out = [r]; for (const [a, b, c, d] of H) { const nx = []; for (const q of out) {
+      if (q[1] <= a || q[0] >= b || q[3] <= c || q[2] >= d) { nx.push(q); continue; }
+      if (q[0] < a) nx.push([q[0], a, q[2], q[3]]); if (q[1] > b) nx.push([b, q[1], q[2], q[3]]);
+      if (q[2] < c) nx.push([Math.max(q[0], a), Math.min(q[1], b), q[2], c]); if (q[3] > d) nx.push([Math.max(q[0], a), Math.min(q[1], b), d, q[3]]); } out = nx; } return out; };
+    const plate = (rects, l, col) => { for (const r of rects) for (const q of minus([r.x0 + .8, r.x1 - .8, r.y0 + .8, r.y1 - .8], holes)) v3box(F, q[0], l.y0, q[2], q[1], l.y1, q[3], col, "platte"); };
+    const front = md.sides.find(s => !s.back), back = v.bSides ? (v.bSame !== false ? front : md.sides.find(s => s.back)) : null;
+    if (front && pls[0] && !pls[0].n.includes("hinten")) plate(front.rects, pls[0], V3C.platte);
+    const pB = pls.find(l => l.n.includes("hinten")); if (back && pB) plate(back.rects, pB, V3C.rueck);
+    for (const m of md.M) {
+      let l = core, d0 = core ? core.y0 : 0, d1 = core ? core.y1 : 10, col = V3C.latte;
+      if (md.R) d1 = d0 + Math.min(core.d, m.dep || core.d);
+      else if (m.kind === "panel") col = V3C.spant;
+      else if (m.cls === "q" && v.vTyp === "latten" && lat[0]) { l = lat[0]; d0 = l.y0; d1 = l.y1; if (m.qty === 2 && lat[1]) v3box(F, m.x0, lat[1].y0, m.y0, m.x1, lat[1].y1, m.y1, V3C.latte, "latte"); }
+      else { d1 = d0 + Math.min(core.d, vLat(p).depth || core.d); }
+      v3box(F, m.x0, d0, m.y0, m.x1, d1, m.y1, col, m.kind === "panel" ? "spant" : "latte");
+    }
   }
   return F;
 }
-const v3can = p => (p.typ === "cad" && p.cad && p.cad.hasPos) || p.typ === "flaeche" || p.typ === "souffleur";
+const v3can = p => (p.typ === "cad" && p.cad && p.cad.hasPos) || ["flaeche", "souffleur", "podest", "keil", "treppe", "wand"].includes(p.typ);
 
 // --- Zeichnen (Parallelprojektion, Maleralgorithmus, Rückseiten weg)
 const V3VIEWS = { iso: [-35, 30], vorne: [0, 0], oben: [0, 90], rechts: [-90, 0], links: [90, 0], hinten: [180, 0] };
@@ -3982,6 +4094,16 @@ function onPosInput(e, isChange) {
   else return;
   if (isChange !== full) return;           // Textfelder beim Tippen, Auswahlfelder bei Änderung
   saveProject();
+  // Zahl geändert, von der andere Felder abhängen (z. B. „Lagen“ → Material / Lage je Lage): Position neu aufbauen, Cursor bleibt im Feld
+  if (!full && t.dataset.k) {
+    const want = TYPES[p.typ].fields.filter(f => f.k && !f.xg && !f.parts && (!f.show || f.show(p))).map(f => f.k).join("|");
+    const have = [...new Set($$("[data-k]", card).map(e => e.dataset.k))].join("|");
+    if (want !== have) {
+      const k = t.dataset.k, pos = t.selectionStart, y = window.scrollY; render(); window.scrollTo(0, y);
+      const n = $(`.pos[data-id="${p.id}"] [data-k="${k}"]`); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} }
+      return;
+    }
+  }
   if (full) { const y = window.scrollY; render(); window.scrollTo(0, y); } else refreshPos(p.id);
 }
 $("#main").addEventListener("input", e => { if (TAB === "pos") onPosInput(e, false); });
