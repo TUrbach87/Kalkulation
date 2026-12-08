@@ -38,6 +38,27 @@ header.app { background: var(--head); color: var(--head-fg); position: sticky; t
 .actions button:hover { border-color: var(--accent) }
 .actions button.hi { border-color: var(--accent); color: #5EEAD4 }
 nav.tabs { display: flex; gap: 2px; margin-top: 10px; overflow-x: auto }
+.menubtn { display: none; white-space: nowrap; flex: none; background: transparent; border: 1px solid #334155; color: var(--head-fg); border-radius: 6px; padding: 5px 12px; cursor: pointer; font-weight: 600 }
+.menubtn[aria-expanded="true"] { border-color: var(--accent) }
+/* Smartphone / schmale Fenster: Knöpfe der Kopfleiste als aufklappbares Menü */
+@media (max-width: 900px), (max-height: 520px) {
+  header.app { position: relative }
+  .menubtn { display: inline-block }
+  .app-top { flex-wrap: nowrap }
+  .actions { display: none; position: absolute; right: max(10px, env(safe-area-inset-right, 0px)); top: 46px; z-index: 40; flex-direction: column; gap: 4px;
+    background: var(--head); border: 1px solid #334155; border-radius: 10px; padding: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.4); min-width: 220px; max-height: calc(100vh - 60px); overflow-y: auto }
+  .actions.open { display: flex }
+  .actions button { text-align: left; padding: 9px 12px; font-size: 14px }
+}
+/* Querformat am Handy: alles in eine Zeile, Kopfleiste scrollt mit weg */
+@media (max-height: 520px) {
+  header.app { position: static; display: flex; align-items: center; gap: 10px; padding-top: 4px }
+  .app-top { order: 2; flex: none }
+  .brand { display: none }
+  nav.tabs { margin-top: 0; flex: 1; order: 1 }
+  nav.tabs button { padding: 7px 10px 8px }
+  .actions { top: 44px }
+}
 nav.tabs button { background: transparent; border: 0; color: var(--head-muted); padding: 9px 14px 10px; cursor: pointer; border-bottom: 3px solid transparent; font-weight: 600; white-space: nowrap }
 nav.tabs button[aria-selected="true"] { color: #fff; border-bottom-color: var(--accent) }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
@@ -195,7 +216,7 @@ dialog::backdrop { background: rgba(2, 6, 23, .55) }
 <header class="app">
   <div class="app-top">
     <div class="brand"><h1>Bauteilkalkulation</h1><span id="savedInfo"></span></div>
-    <div class="actions">
+    <div class="actions" id="actions">
       <button id="btnNew" title="Neues Projekt anlegen">Neu</button>
       <button id="btnProjects" title="Gespeicherte Projekte">Projekte</button>
       <button id="btnOpen" title="Projektdatei öffnen">Öffnen</button>
@@ -203,9 +224,11 @@ dialog::backdrop { background: rgba(2, 6, 23, .55) }
       <button id="btnSaveAs" title="Projekt speichern unter … – Ordner und Dateiname wählen (z. B. Desktop)">Speichern unter …</button>
       <button id="btnVopt" class="hi" title="Zuschnittliste als Projektdatei für die Verschnittoptimierung speichern">→ Verschnitt</button>
       <button id="btnCsv" title="Materialliste und Stunden für Excel">Excel (CSV)</button>
+      <button id="btnKT" title="Kalkulationstabelle (Excel-Vorlage) wählen und den Reiter „Tischlerei“ passend zu den Positionen füllen">Kalkulationstabelle …</button>
       <button id="btnPrint" title="Materialliste drucken oder als PDF speichern">Drucken / PDF</button>
       <button id="btnDesign" title="Farben und Schriftgröße einstellen">Design</button>
     </div>
+    <button id="btnMenu" class="menubtn" aria-expanded="false" aria-controls="actions" title="Menü">☰ Menü</button>
   </div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="pos">Positionen</button>
@@ -425,6 +448,7 @@ let K = PROJ.find(p => p.pid === localStorage.getItem(CUR_KEY)) || PROJ[0] || nu
 if (!K) { K = newProject(); PROJ.push(K); }
 let TAB = localStorage.getItem(TAB_KEY) || "pos";
 let WSUB = localStorage.getItem(TAB_KEY + "-werte") || "aw";          // Unterreiter Arbeitswerte & Sätze
+let MSORT = (() => { try { return JSON.parse(localStorage.getItem(TAB_KEY + "-msort")) || { k: "", d: 1 }; } catch { return { k: "", d: 1 }; } })();   // Sortierung Materialien
 const FLT = { aw: { q: "", t: "" }, xt: { q: "", t: "" }, mat: { q: "", t: "" } };   // Suche / Filter je Tabelle
 
 function loadJSON(k) { try { const s = localStorage.getItem(k); return s ? JSON.parse(s) : null; } catch (e) { return null; } }
@@ -461,6 +485,13 @@ const nums = s => (String(s || "").match(/\d+(?:[.,]\d+)?/g) || []).map(x => par
 const profA = m => m ? (nums(m.profil)[0] || 0) : 0;          // erste Zahl im Profil, z. B. 60 bei „60x28mm“
 const thick = m => m ? (nums(m.profil)[0] || 0) : 0;          // Plattenstärke aus „19mm“
 function basisEff(m) { return m.basis || (m.art === "Platte" ? "€/Stück" : m.werkstoff === "Alu" ? "€/kg" : "€/m"); }
+// Sonstiges Material: optional ein Material aus dem Reiter „Materialien“ – Name, Einheit und Preis kommen dann von dort
+const EX_U = m => m && m.art === "Platte" ? [["m²", "m²"], ["Stk", "Platten (Stk)"]] : [["m", "lfm"], ["Stk", "Stangen (Stk)"]];
+function exAutoPrice(x) { const m = matById(x.mat); if (!m) return null; return x.einheit === "Stk" ? pricePiece(m) : m.art === "Platte" ? pricePerM2(m) : pricePerM(m); }
+const exPrice = x => num(x.preis) ?? exAutoPrice(x) ?? 0;
+const exName = x => x.name || (matById(x.mat) ? matName(matById(x.mat)) : "");
+const exUnit = x => { const m = matById(x.mat); return m ? (EX_U(m).find(u => u[0] === x.einheit) || EX_U(m)[0])[1] : x.einheit; };
+const exUsed = x => !matById(x.mat) && !!(exName(x) || num(x.preis));      // Zeilen mit Material laufen über die Zuschnittliste
 function pricePiece(m) {
   const b = basisEff(m), p = num(m.price) || 0, L = num(m.length) || 0, B = num(m.width) || 0, w = num(m.weight) || 0;
   if (b === "€/Stück") return p;
@@ -548,9 +579,12 @@ const TYPES = {
       { k: "fH", l: "Fenster lichte Höhe", t: "num", unit: "mm", def: 1000, show: p => hasWin(p) && p.v.fForm !== "kreis" },
       { k: "fX", l: "Fenster Abstand von links (licht)", t: "num", unit: "mm", auto: (p, g) => Math.max(0, p.v.oTyp === "beides" ? g("L") * 0.7 - g("fB") / 2 : (g("L") - g("fB")) / 2), show: p => hasWin(p) },
       { k: "fBr", l: "Brüstungshöhe", t: "num", unit: "mm", def: 900, show: p => hasWin(p) },
+      { k: "fEinf", l: "Einfassung rundes Fenster", t: "sel", opts: [["stiele", "Stiele / Sturz / Riegel (um das umschreibende Quadrat)"], ["spante", "Spante mit Kreisausschnitt – bis Rahmen / nächste Latten"], ["ring", "Spante in Ringform"]], def: "stiele", show: p => hasWin(p) && p.v.fForm === "kreis", wide: true },
+      { k: "fSMat", l: "Material Fensterspante", t: "mat", art: "Platte", noLayer: true, def: () => pickPlate(16, 22), show: p => hasWin(p) && p.v.fForm === "kreis" && (p.v.fEinf === "spante" || p.v.fEinf === "ring"), wide: true },
+      { k: "fRingB", l: "Ringbreite (ab Lichtmaß Fenster)", t: "num", unit: "mm", def: 100, show: p => hasWin(p) && p.v.fForm === "kreis" && p.v.fEinf === "ring" },
       { k: "lTyp", l: "Leibung", t: "sel", opts: [["keine", "keine"], ["latte", "aus Latte"], ["platte", "aus Plattenmaterial"]], def: "keine", show: p => p.v.oTyp !== "keine" },
       { k: "lMatL", l: "Leibungs-Latte", t: "mat", art: "Stange", def: () => pickBar(/60\s*[x×]\s*28/), show: p => p.v.oTyp !== "keine" && p.v.lTyp === "latte", wide: true },
-      { k: "lMatP", l: "Leibungs-Platte", t: "mat", art: "Platte", def: () => pickPlate(12, 19), show: p => p.v.oTyp !== "keine" && (p.v.lTyp === "platte" || (p.v.lTyp === "latte" && hasWin(p) && p.v.fForm === "kreis")), wide: true },
+      { k: "lMatP", l: p => hasWin(p) && p.v.fForm === "kreis" ? "Leibungs-Material (rundes Fenster: Biegeplatte – Spante springt um die Stärke zurück)" : "Leibungs-Platte", t: "mat", art: "Platte", def: () => pickPlate(12, 19), show: p => p.v.oTyp !== "keine" && (p.v.lTyp === "platte" || (p.v.lTyp === "latte" && hasWin(p) && p.v.fForm === "kreis")), wide: true },
       { k: "lT", l: "Leibungstiefe", t: "num", unit: "mm", auto: (p, g) => wandDepth(p, g), show: p => p.v.oTyp !== "keine" && (p.v.lTyp === "platte" || (p.v.lTyp === "latte" && hasWin(p) && p.v.fForm === "kreis")) },
       ...beplFields(""),
       { k: "bSides", l: "beidseitig beplanken", t: "chk", def: false, show: p => !!p.v.bMat, wide: true },
@@ -562,7 +596,17 @@ const TYPES = {
     calc(p, g, o) {
       const md = wandModel(p, g), v = p.v;
       const grp = new Map();
+      for (const m of md.M.filter(m => m.round)) {
+        const R2 = m.round, w = Math.round(m.x1 - m.x0), hh = Math.round(m.y1 - m.y0), n0 = o.parts.length;
+        if (!matById(m.mat)) { o.note("Fensterspante: Material wählen."); continue; }
+        o.panel(m.name, m.mat, Math.max(w, hh), Math.min(w, hh), 1, false, { noLayer: true });
+        const area = R2.ring ? Math.PI * (R2.ro * R2.ro - R2.ri * R2.ri) : w * hh - Math.PI * R2.ri * R2.ri;
+        for (let k = n0; k < o.parts.length; k++) o.parts[k].area = area * o.parts[k].len * o.parts[k].wid / (w * hh || 1);
+        o.qty("wand.fsp", 1); o.qty("wand.fspM2", area / 1e6);
+        o.dim(`${R2.ring ? "Ringspante" : "Fensterspante"}: ${R2.ring ? `Ø außen ${fmt(2 * R2.ro)} mm (Ringbreite ${fmt(R2.ro - R2.d / 2)} ab Lichtmaß)` : `${fmt(w)} × ${fmt(hh)} mm`}, Kreisausschnitt Ø ${fmt(2 * R2.ri)} mm${R2.tl ? ` (Lichtmaß Ø ${fmt(R2.d)} + 2 × ${fmt(R2.tl)} mm Leibung)` : ""}, ${fmt(m.dep)} mm stark, vorne bündig mit dem Rahmen`);
+      }
       for (const m of md.M) {
+        if (m.round) continue;
         const len = Math.round(m.dir === "h" ? m.x1 - m.x0 : m.y1 - m.y0), wid = m.kind === "panel" ? Math.round(m.depth) : 0;
         const key = [m.name, m.mat, m.kind, len, wid].join("|");
         if (!grp.has(key)) grp.set(key, { m, len, wid, qty: 0 }); grp.get(key).qty += m.qty || 1;
@@ -581,9 +625,14 @@ const TYPES = {
       }
       for (const sd of md.sides) {
         const pg = new Map();
-        for (const r of sd.rects) { const k = [Math.round(r.x1 - r.x0), Math.round(r.y1 - r.y0), r.cut].join("|"); if (!pg.has(k)) pg.set(k, { r, q: 0 }); pg.get(k).q++; }
+        const cA = r => (r.circ || []).reduce((s, c) => s + circRectArea(c.cx, c.cy, c.r, r), 0);
+        for (const r of sd.rects) { const k = [Math.round(r.x1 - r.x0), Math.round(r.y1 - r.y0), r.cut, Math.round(cA(r))].join("|"); if (!pg.has(k)) pg.set(k, { r, q: 0 }); pg.get(k).q++; }
         const nm = sd.name + (md.sides.length > 1 || sd.double ? "" : "");
-        for (const { r, q } of pg.values()) o.sheet(nm + (r.cut ? " (mit Ausschnitt)" : ""), sd.mat, r.x1 - r.x0, r.y1 - r.y0, q * (sd.double ? 2 : 1));
+        for (const { r, q } of pg.values()) {
+          const n0 = o.parts.length, ca = cA(r), w = r.x1 - r.x0, hh = r.y1 - r.y0;
+          o.sheet(nm + (r.circ ? ` (mit Ausschnitt rund Ø ${fmt(2 * r.circ[0].r)})` : r.cut ? " (mit Ausschnitt)" : ""), sd.mat, w, hh, q * (sd.double ? 2 : 1));
+          if (ca) for (let k = n0; k < o.parts.length; k++) o.parts[k].area = (w * hh - ca) * o.parts[k].len * o.parts[k].wid / (Math.round(w) * Math.round(hh) || 1);
+        }
         for (const t of sd.notes) o.note((md.sides.length > 1 ? sd.label + ": " : "") + t);
         const bb = sd.bBox;
         if (bb && (bb.x0 !== 0 || bb.y0 !== 0 || bb.x1 !== md.W || bb.y1 !== md.H))
@@ -1127,6 +1176,8 @@ const UNITS = ["m²", "lfm", "Stück", "Stufe"];
 // Zusatzfunktionen mit eigener Zeit (Minuten je Einheit, Arbeitsschritt wählbar). Menge kommt aus o.qty(...) oder aus den Teilen.
 const EXTRAS = [
   { k: "wand.oeff", typ: ["wand"], t: "Öffnung (Tür / Fenster) herstellen", u: "Stück", step: "herst" },
+  { k: "wand.fsp", typ: ["wand"], t: "Fensterspante rund (je Stück)", u: "Stück", step: "cncf" },
+  { k: "wand.fspM2", typ: ["wand"], t: "Fensterspante rund (je m²)", u: "m²", step: "herst" },
   { k: "wand.leib", typ: ["wand"], t: "Leibung", u: "m", step: "herst", parts: /^Leibung/, mode: "len" },
   { k: "wand.vl", typ: ["wand"], t: "zusätzliche senkrechte Latten", u: "Stück", step: "herst", parts: /^Latte senkrecht/, mode: "cnt" },
   { k: "wand.xl", typ: ["wand"], t: "Zusatzlatten", u: "Stück", step: "herst", parts: /^Zusatzlatte/, mode: "cnt" },
@@ -1194,6 +1245,8 @@ const EXTRAS = [
   { k: "keil.sp", typ: ["keil"], t: "Keilspanten (je Stück)", u: "Stück", step: "herst", parts: /^Keilspant/, mode: "cnt" },
   { k: "keil.spM2", typ: ["keil"], t: "Keilspanten (je m²)", u: "m²", step: "herst", parts: /^Keilspant/, mode: "m2" },
   { k: "fl.rund", typ: ["flaeche"], t: "Runde Platten / Sonderformen (je Stück)", u: "Stück", step: "herst" },
+  { k: "fl.rundM2", typ: ["flaeche"], t: "Runde Platten / Sonderformen (je m²)", u: "m²", step: "herst" },
+  { k: "fl.ausM2", typ: ["flaeche"], t: "Ausschnitte in Bodenplatten (je m²)", u: "m²", step: "cncf" },
   { k: "fl.kontur", typ: ["flaeche"], t: "Runde Platten / Sonderformen Kontur fräsen (je lfm)", u: "lfm", step: "cncf" },
   { k: "cad.pl", typ: ["cad"], t: "Platten (je Stück)", u: "Stück", step: "herst" },
   { k: "cad.plM2", typ: ["cad"], t: "Platten (je m²)", u: "m²", step: "herst" },
@@ -1212,6 +1265,7 @@ const EXTRAS = [
   { k: "souf.rw", typ: ["souffleur"], t: "Rückwand (je Stück)", u: "Stück", step: "herst" },
   { k: "souf.rwM2", typ: ["souffleur"], t: "Rückwand (je m²)", u: "m²", step: "herst" },
   { k: "souf.geh", typ: ["souffleur"], t: "Gehrungen (je m)", u: "m", step: "herst" },
+  { k: "sonst", typ: ["wand", "podest", "treppe", "flaeche", "keil", "souffleur", "frei", "cad"], t: "Sonstiges Material (je Stück)", u: "Stück", step: "mont" },
   { k: "roll", typ: ["flaeche", "podest"], t: "Röllchenverbindung (Hohlkehle fräsen)", u: "m", step: "cncf", def: 1.5 },
   { k: "lagen", typ: ["wand", "podest", "treppe", "flaeche", "keil", "souffleur"], t: "zusätzliche Plattenlagen", u: "m²", step: "herst", parts: /Lage [23]/, mode: "m2" },
 ];
@@ -1334,6 +1388,20 @@ function cutSegs(segs, blockers) {
     segs = out;
   }
   return segs.filter(([s, e]) => e - s > 1);
+}
+// Rundes Fenster: Radius des Ausschnitts in Spante und Beplankung (Lichtmaß + Leibungsstärke)
+function kreisRi(p, O) { const v = p.v, tl = v.lTyp && v.lTyp !== "keine" ? (thick(matById(v.lMatP)) || 0) : 0; return (O.x1 - O.x0) / 2 + tl; }
+// Fläche eines Kreises innerhalb eines Rechtecks (numerisch)
+function circRectArea(cx, cy, r, q) {
+  const a = Math.max(q.x0, cx - r), b = Math.min(q.x1, cx + r); if (b <= a) return 0;
+  const n = 200, dx = (b - a) / n; let s = 0;
+  for (let i = 0; i < n; i++) { const x = a + (i + .5) * dx, hh = Math.sqrt(Math.max(0, r * r - (x - cx) ** 2)); s += Math.max(0, Math.min(q.y1, cy + hh) - Math.max(q.y0, cy - hh)) * dx; }
+  return s;
+}
+// Lattenende an einem Kreis (Ringspante): Bereich, den ein Streifen [a, b] quer zur Achse im Kreis belegt
+function circSpan(c, a, b, cMain, cCross) {
+  const dy = a <= cCross && b >= cCross ? 0 : Math.min(Math.abs(a - cCross), Math.abs(b - cCross));
+  if (dy >= c.r) return null; const hw = Math.sqrt(c.r * c.r - dy * dy); return [cMain - hw, cMain + hw];
 }
 function subtractRect(r, o) {
   if (!o) return [r];
@@ -1546,8 +1614,25 @@ function wandModelCore(p, g, LOC) {
     if (riegel) mem(Object.assign({ x0: O.x0, x1: O.x1, y0: O.y0 - w, y1: O.y0, dir: "h", name: "Brüstungsriegel", cls: "open" }, sp));
     blocks.push({ O, bx: [O.x0 - (left ? w : 0), O.x1 + (right ? w : 0)], by: [O.typ === "tuer" ? 0 : O.y0 - (riegel ? w : 0), O.y1 + (sturz ? w : 0)] });
   };
-  const hBlock = (y0, y1) => blocks.filter(B => overlaps([y0, y1], B.by)).map(B => B.bx);   // Sperren für waagerechte Teile
-  const vBlock = (x0, x1) => blocks.filter(B => overlaps([x0, x1], B.bx)).map(B => B.by);   // Sperren für senkrechte Teile
+  // Rundes Fenster mit Spante: Platte mit Kreisausschnitt bis zum Rahmen / zur nächsten Latte, oder Ring; vorne bündig mit dem Rahmen
+  const roundEinf = O => O.kreis && (v.fEinf === "spante" || v.fEinf === "ring");
+  const kreisSpant = (O, lim) => {
+    const D = O.x1 - O.x0, cx = O.x0 + D / 2, cy = O.y0 + D / 2;
+    const tl = v.lTyp && v.lTyp !== "keine" ? (thick(matById(v.lMatP)) || 0) : 0, ri = D / 2 + tl;      // Leibung: Spante springt um die Stärke zurück
+    const ts = thick(matById(v.fSMat)) || 19;
+    let x0, x1, y0, y1, ring = v.fEinf === "ring", ro = 0;
+    if (ring) { ro = D / 2 + Math.max(ri - D / 2 + 10, g("fRingB")); x0 = cx - ro; x1 = cx + ro; y0 = cy - ro; y1 = cy + ro; }
+    else {
+      const need = ri + 10; x0 = lim.l; x1 = lim.r; y0 = lim.b; y1 = lim.t;
+      for (const c of wandCols(p, g, LOC)) { const e0 = c.c - c.w / 2, e1 = c.c + c.w / 2; if (e1 <= cx - need && e1 > x0) x0 = e1; if (e0 >= cx + need && e0 < x1) x1 = e0; }
+      for (const r of wandRows(p, g, LOC)) { const e0 = r.c - r.w / 2, e1 = r.c + r.w / 2; if (e1 <= cy - need && e1 > y0) y0 = e1; if (e0 >= cy + need && e0 < y1) y1 = e0; }
+    }
+    M.push({ kind: "panel", qty: 1, x0, x1, y0, y1, dir: "h", name: ring ? "Fensterspant Ring (Kontur per CNC)" : "Fensterspant mit Kreisausschnitt (CNC)", mat: v.fSMat, cls: "open", dep: ts, depth: ts, round: { ring, cx, cy, ri, ro, d: D, tl } });
+    blocks.push(ring ? { O, bx: [x0, x1], by: [y0, y1], circ: { cx, cy, r: ro } } : { O, bx: [x0, x1], by: [y0, y1] });
+  };
+  // Sperren: waagerechte / senkrechte Teile enden an Öffnungen; an einer Ringspante genau am Außenkreis
+  const hBlock = (y0, y1) => blocks.filter(B => overlaps([y0, y1], B.by)).map(B => B.circ ? circSpan(B.circ, y0, y1, B.circ.cx, B.circ.cy) : B.bx).filter(Boolean);
+  const vBlock = (x0, x1) => blocks.filter(B => overlaps([x0, x1], B.bx)).map(B => B.circ ? circSpan(B.circ, x0, x1, B.circ.cy, B.circ.cx) : B.by).filter(Boolean);
   if (R) {
     const b = g("rB") || 60, rm = v.rMat;
     const qb = qLat(p).view || b, vb = vlLat(p).view || b, rd = rLat(p, rm).depth;
@@ -1556,7 +1641,7 @@ function wandModelCore(p, g, LOC) {
     mem({ x0: 0, x1: W, y0: H - b, y1: H, dir: "h", name: "Rahmen oben", mat: rm, cls: "frame" });
     mem({ x0: 0, x1: b, y0: b, y1: H - b, dir: "v", name: "Rahmen seitlich", mat: rm, cls: "frame" });
     mem({ x0: W - b, x1: W, y0: b, y1: H - b, dir: "v", name: "Rahmen seitlich", mat: rm, cls: "frame" });
-    for (const O of Os) frameOpening(O, b, { l: b, r: W - b, b }, H - b, { mat: rm });
+    for (const O of Os) roundEinf(O) ? kreisSpant(O, { l: b, r: W - b, b, t: H - b }) : frameOpening(O, b, { l: b, r: W - b, b }, H - b, { mat: rm });
     const HL = [], VL = [];
     const nQ = g("qN"); for (let k = 1; k <= nQ; k++) HL.push({ c: b / 2 + k * (H - b) / (nQ + 1), w: qb, dep: qLat(p).depth, mat: v.qMat, name: "Querlatte", cls: "q" });
     if (v.vlOn) { const nV = g("vlN"); for (let k = 1; k <= nV; k++) VL.push({ c: b / 2 + k * (W - b) / (nV + 1), w: vb, dep: vlLat(p).depth, mat: v.vlMat, name: "Latte senkrecht", cls: "v" }); }
@@ -1573,14 +1658,17 @@ function wandModelCore(p, g, LOC) {
   } else {
     const t = plateT(p, g, "sMat") || 19, sB = g("sB"), n = Math.max(2, g("sN"));
     const sp = { mat: v.sMat, kind: "panel", depth: sB };
-    for (const O of Os) frameOpening(O, t, { l: t, r: W - t, b: 0 }, H, sp);
+    for (const O of Os) roundEinf(O) ? kreisSpant(O, { l: 0, r: W, b: 0, t: H }) : frameOpening(O, t, { l: t, r: W - t, b: 0 }, H, sp);
     for (let i = 0; i < n; i++) {
       const c = t / 2 + i * (W - t) / (n - 1);
       for (const [a, e] of cutSegs([[0, H]], vBlock(c - t / 2, c + t / 2)))
         mem(Object.assign({ x0: c - t / 2, x1: c + t / 2, y0: a, y1: e, dir: "v", name: "Spant", cls: "frame" }, sp));
     }
-    const holeX = (y0, y1) => Os.filter(O => overlaps([y0, y1], [O.y0, O.y1])).map(O => [O.x0, O.x1]);   // vorgesetzte Latten: nur Öffnung aussparen
-    const holeY = (x0, x1) => Os.filter(O => overlaps([x0, x1], [O.x0, O.x1])).map(O => [O.y0, O.y1]);
+    // vorgesetzte Latten: Öffnung aussparen; beim runden Fenster bis an den Ring (bzw. an den Kreisausschnitt)
+    const kc = O => { const cx = (O.x0 + O.x1) / 2, cy = O.y0 + (O.x1 - O.x0) / 2, m = M.find(q => q.round && Math.abs(q.round.cx - cx) < 1 && Math.abs(q.round.cy - cy) < 1);
+      return { cx, cy, r: m ? (m.round.ring ? m.round.ro : m.round.ri) : kreisRi(p, O) }; };
+    const holeX = (y0, y1) => Os.filter(O => overlaps([y0, y1], [O.y0, O.y1])).map(O => { if (!O.kreis) return [O.x0, O.x1]; const c = kc(O); return circSpan(c, y0, y1, c.cx, c.cy); }).filter(Boolean);
+    const holeY = (x0, x1) => Os.filter(O => overlaps([x0, x1], [O.x0, O.x1])).map(O => { if (!O.kreis) return [O.y0, O.y1]; const c = kc(O); return circSpan(c, x0, x1, c.cy, c.cx); }).filter(Boolean);
     if (v.vTyp !== "keine") {
       const lat = v.vTyp === "latten", zw = v.vTyp === "zwischen", lb = rowW(p, g);
       const spantX = (y0, y1) => M.filter(m => m.dir === "v" && m.kind === "panel" && overlaps([y0, y1], [m.y0, m.y1])).map(m => [m.x0, m.x1]);
@@ -1630,14 +1718,18 @@ function wandSides(p, g, Os) {
 // Platten verlegen: Stöße möglichst auf Lattenmitte; der 1. Stoß ist wählbar
 function plateLayout(p, g, box, Os, sx = "") {
   const v = p.v, m = matById(v["bMat" + sx]), PL = num(m?.length) || 0, PW = num(m?.width) || 0;
-  const cut = r => {                       // Öffnungen aus einem Plattenstück herausnehmen
-    let parts = [r];
-    for (const O of Os) parts = parts.flatMap(q => subtractRect(q, O));
+  const cut = r => {                       // Öffnungen aus einem Plattenstück herausnehmen (runde Fenster: Kreisausschnitt)
+    let parts = [r]; const circ = [];
+    for (const O of Os) {
+      if (O.kreis) { const c = { cx: (O.x0 + O.x1) / 2, cy: O.y0 + (O.x1 - O.x0) / 2, r: kreisRi(p, O) }, A = circRectArea(c.cx, c.cy, c.r, r);
+        if (A >= (r.x1 - r.x0) * (r.y1 - r.y0) - 1) return []; if (A > 1) circ.push(c); continue; }
+      parts = parts.flatMap(q => subtractRect(q, O));
+    }
     if (!parts.length) return [];
     const same = parts.length === 1 && parts[0].x0 === r.x0 && parts[0].x1 === r.x1 && parts[0].y0 === r.y0 && parts[0].y1 === r.y1;
-    if (same) return [Object.assign({ cut: false }, r)];
+    if (same) return [Object.assign({ cut: circ.length > 0 }, r, circ.length ? { circ } : {})];
     const bb = { x0: Math.min(...parts.map(q => q.x0)), x1: Math.max(...parts.map(q => q.x1)), y0: Math.min(...parts.map(q => q.y0)), y1: Math.max(...parts.map(q => q.y1)) };
-    return [Object.assign({ cut: true }, bb)];
+    return [Object.assign({ cut: true }, bb, circ.length ? { circ } : {})];
   };
   if (!PL || !PW) return { pieces: cut(box), notes: [] };
   const rows = wandRows(p, g).map(r => r.c), cols = wandCols(p, g).map(r => r.c);
@@ -1707,12 +1799,12 @@ function wandSvg(md, p) {
   const ml = fs * 6, mb = fs * 3, mr = fs * 5.2, mt = fs * 4.6;
   const Y = y => H - y, f0 = n => Math.round(n * 10) / 10;
   let s = `<svg class="wsvg" viewBox="${f0(-ml)} ${f0(-mt)} ${f0(W + ml + mr)} ${f0(H + mt + mb)}" font-size="${f0(fs)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Ansicht der Wand">`;
-  const plates = (list, col, op) => list.map(r => `<rect x="${f0(r.x0)}" y="${f0(Y(r.y1))}" width="${f0(r.x1 - r.x0)}" height="${f0(r.y1 - r.y0)}" fill="${col}" fill-opacity="${op}" stroke="${col}" stroke-width="${f0(sw * 2)}"/>`).join("");
-  const members = () => M.map(m => `<rect x="${f0(m.x0)}" y="${f0(Y(m.y1))}" width="${f0(m.x1 - m.x0)}" height="${f0(m.y1 - m.y0)}" fill="${WCOL[m.cls] || WCOL.frame}" stroke="#3B2A17" stroke-width="${f0(sw)}"/>`).join("");
+  const plates = (list, col, op) => list.map((r, i) => plateSvgRect(r, x => x, Y, f0, fs, sw, i, op)).join("");
+  const members = () => M.map(m => m.round ? roundSvg(m, x => x, Y, f0, sw) : `<rect x="${f0(m.x0)}" y="${f0(Y(m.y1))}" width="${f0(m.x1 - m.x0)}" height="${f0(m.y1 - m.y0)}" fill="${WCOL[m.cls] || WCOL.frame}" stroke="#3B2A17" stroke-width="${f0(sw)}"/>`).join("");
   const edges = (list, col) => list.map(r => `<rect x="${f0(r.x0)}" y="${f0(Y(r.y1))}" width="${f0(r.x1 - r.x0)}" height="${f0(r.y1 - r.y0)}" fill="none" stroke="${col}" stroke-width="${f0(sw * 2.2)}" stroke-dasharray="${f0(fs * .6)} ${f0(fs * .35)}" stroke-opacity=".85"/>`).join("");
   // diese Seite: Platte vor der Konstruktion, durchsichtig orange mit voller Kante; Gegenseite: nur gestrichelte Kante
-  const near = md.R ? md.backRects : rects, far = md.R ? rects : md.backRects;
-  s += members() + edges(far, PL.edge) + plates(near, PL.fill, .3);
+  const near = md.R ? md.backRects : rects, far = md.R ? rects : md.backRects, hide = BPL_HIDE[p.id];
+  s += members() + (hide ? "" : edges(far, PL.edge) + plates(near, PL.fill, .3));
   s += openingsSvg(Os, p, H, fs, sw, x => x);
   // Bemaßung
   const ln = (x1, y1, x2, y2) => `<line x1="${f0(x1)}" y1="${f0(y1)}" x2="${f0(x2)}" y2="${f0(y2)}" stroke="currentColor" stroke-width="${f0(sw)}"/>`;
@@ -1750,6 +1842,137 @@ function wandSvg(md, p) {
   }
   return s + `</svg>`;
 }
+// Leibung im Schnitt: echte Stärke, aber mindestens deutlich sichtbar, mit Beschriftung
+function wandLeibSec(k, p, g, O, D, X, vert, a0, a1) {
+  const v = p.v; if (!v.lTyp || v.lTyp === "keine") return;
+  const lt = Math.min(D, g("lT") || D);
+  const tl = O.kreis || v.lTyp === "platte" ? (thick(matById(v.lMatP)) || 12) : (nums(matById(v.lMatL)?.profil).filter(x => x > 0).sort((a, b) => a - b)[0] || 28);
+  const vis = Math.max(tl, k.fs * .45);                     // Zeichenstärke (mind. lesbar)
+  // innen an der Öffnung: eckig in der Öffnung, rund außerhalb des Lichtmaßes (Spante springt zurück)
+  const segs = O.kreis ? [[a1, a1 + vis], [a0 - vis, a0]] : vert ? [[a1 - vis, a1], ...(O.typ === "fenster" ? [[a0, a0 + vis]] : [])] : [[a0, a0 + vis], [a1 - vis, a1]];
+  for (const [a, e] of segs) {
+    if (vert) k.rect(0, a, X(lt), e, "#0D9488", "#064E3B", `stroke-width="${k.f0(k.sw * 2)}"`); else k.rect(a, 0, e, X(lt), "#0D9488", "#064E3B", `stroke-width="${k.f0(k.sw * 2)}"`);
+  }
+  const [a, e] = segs[0], ts = `font-size="${k.f0(k.fs * .7)}" fill="#0D9488" font-weight="600"`;
+  if (vert) k.text(X(lt) + k.fs * .3, (a + e) / 2 - k.fs * .25, `Leibung ${fmt(tl)}`, ts);
+  else k.text((a + e) / 2, X(lt) + k.fs * .4, `Leibung ${fmt(tl)}`, `text-anchor="middle" ${ts}`);
+}
+// Senkrechter Schnitt durch die Mitte einer Tür / eines Fensters (von links gesehen: vorne links, hinten rechts; Tiefe vergrößert)
+function wandSectionSvg(md, p, g, O) {
+  const v = p.v, H = md.H, LY = wandLayers(p, g); let y = 0;
+  for (const l of LY) { l.y0 = y; l.y1 = y + l.d; y += l.d; }
+  const D = y; if (!(D > 0 && H > 0)) return "";
+  const f = Math.max(1, H / (3.2 * D)), W2 = D * f, X = d => d * f;
+  const k = svgKit(W2, H, { fsBase: Math.max(H * .55, 900), ml: 3.6, mr: 9, mt: 3, mb: 4.2 });
+  const cx = (O.x0 + O.x1) / 2, core = LY.find(l => l.k === "rahmen" || l.k === "spant"), lat = LY.filter(l => l.k === "latte"), pls = LY.filter(l => l.k === "platte");
+  const r = O.kreis ? (O.x1 - O.x0) / 2 : 0, oy0 = O.y0, oy1 = O.kreis ? O.y0 + 2 * r : O.y1;
+  // Öffnungen, die die Schnittlinie kreuzen (Platten dort ausgespart)
+  const holes = md.Os.filter(Q => Q.x0 < cx && Q.x1 > cx).map(Q => { if (!Q.kreis) return [Q.y0, Q.y1]; const ri = kreisRi(p, Q), c = Q.y0 + (Q.x1 - Q.x0) / 2, dx = cx - (Q.x0 + Q.x1) / 2, hh = Math.sqrt(Math.max(0, ri * ri - dx * dx)); return [c - hh, c + hh]; });
+  // Beplankung
+  const front = md.sides.find(s => !s.back), back = v.bSides ? (v.bSame !== false ? front : md.sides.find(s => s.back)) : null;
+  const plate = (side, l, D2, outFront) => { if (!side || !l) return;
+    for (const q of side.rects) { if (!(q.x0 < cx && q.x1 > cx)) continue;
+      for (const [a, e] of cutSegs([[q.y0, q.y1]], holes)) {
+        if (D2) { let pos = outFront ? l.y1 : l.y0; for (const x of D2.list) { const n = pos + (outFront ? -1 : 1) * x.t; k.rect(X(Math.min(pos, n)), a, X(Math.max(pos, n)), e, LY2[(x.nr - 1) % 3], GCOL.plStroke); pos = n; } }
+        else k.rect(X(l.y0), a, X(l.y1), e, "rgba(249,115,22,.6)", "#C2410C"); } } };
+  plate(front, pls[0] && !pls[0].n.includes("hinten") ? pls[0] : null, lyOf(p, g, "bMat"), true);
+  plate(back, pls.find(l => l.n.includes("hinten")), v.bSame !== false ? lyOf(p, g, "bMat") : lyOf(p, g, "bMat2"), false);
+  // geschnittene Konstruktion (alles, was über der Schnittlinie liegt)
+  for (const m of md.M) {
+    if (m.round) {
+      const R2 = m.round, d0 = core ? core.y0 : 0, d1 = d0 + m.dep;
+      if (Math.abs(cx - R2.cx) > (R2.ring ? R2.ro : Infinity) || !(m.x0 < cx && m.x1 > cx)) continue;
+      const dx = cx - R2.cx, hi = Math.sqrt(Math.max(0, R2.ri * R2.ri - dx * dx)), ho = R2.ring ? Math.sqrt(Math.max(0, R2.ro * R2.ro - dx * dx)) : null;
+      const segs = R2.ring ? [[R2.cy - ho, R2.cy - hi], [R2.cy + hi, R2.cy + ho]] : [[m.y0, R2.cy - hi], [R2.cy + hi, m.y1]];
+      for (const [a, e] of segs) if (e - a > .5) k.rect(X(d0), a, X(d1), e, "#C08A50", GCOL.dunkel);
+      continue;
+    }
+    if (!(m.x0 < cx && m.x1 > cx)) continue;
+    let d0 = core ? core.y0 : 0, d1 = core ? core.y1 : 10;
+    if (md.R) d1 = d0 + Math.min(core.d, m.dep || core.d);
+    else if (m.kind !== "panel" && m.cls === "q" && v.vTyp === "latten" && lat[0]) { d0 = lat[0].y0; d1 = lat[0].y1; if (m.qty === 2 && lat[1]) k.rect(X(lat[1].y0), m.y0, X(lat[1].y1), m.y1, WCOL.q, GCOL.dunkel); }
+    else if (m.kind !== "panel") d1 = d0 + Math.min(core.d, vLat(p).depth || core.d);
+    k.rect(X(d0), m.y0, X(d1), m.y1, WCOL[m.cls] || WCOL.frame, GCOL.dunkel);
+  }
+  // Leibung (oben / unten in der Öffnung, über die Leibungstiefe von vorne) – mindestens gut sichtbar gezeichnet
+  wandLeibSec(k, p, g, O, D, X, true, oy0, oy1);
+  // Öffnung kennzeichnen
+  for (const yy of [oy0, oy1]) k.line(-k.fs * .6, yy, W2 + k.fs * .6, yy, "currentColor", 1, k.dash());
+  k.text(W2 / 2, (oy0 + oy1) / 2, O.typ === "tuer" ? "Tür" : "Fenster", `text-anchor="middle" font-size="${k.f0(k.fs * .9)}"`);
+  k.text(W2 / 2, (oy0 + oy1) / 2 - k.fs * 1.2, O.kreis ? `Ø ${fmt(2 * r)}` : `lichte Höhe ${fmt(oy1 - oy0)}`, `text-anchor="middle" font-size="${k.f0(k.fs * .75)}"`);
+  k.line(-k.fs, 0, W2 + k.fs, 0, "currentColor", 1.5);
+  // Maße: Höhe rechts, Aufbau unten
+  k.chainV([0, ...(oy0 > 0 ? [oy0] : []), oy1, H], W2 + k.fs * 1.2, true);
+  let xx = 0; const yb = -k.fs * 1.5;
+  for (const l of LY) { k.tick(X(xx), yb); k.line(X(xx), yb, X(xx + l.d), yb); xx += l.d; }
+  k.tick(X(xx), yb);
+  k.text(0, yb - k.fs * 1.3, `vorne`, `font-size="${k.f0(k.fs * .7)}"`); k.text(W2, yb - k.fs * 1.3, `hinten`, `text-anchor="end" font-size="${k.f0(k.fs * .7)}"`);
+  k.text(W2 / 2, yb - k.fs * 2.5, `Wanddicke ${fmt(D)} mm · ${LY.map(l => `${fmt(l.d)} ${l.n}`).join(" / ")}${f > 1.05 ? ` · Tiefe ×${fmt(f, 0)}` : ""}`, `text-anchor="middle" font-size="${k.f0(k.fs * .62)}"`);
+  return `<div style="max-width:380px">${k.svg("Schnitt durch die Öffnung")}</div>`;
+}
+// Waagerechter Schnitt durch die Mitte einer Öffnung (Blick von oben: vorne unten, Tiefe vergrößert)
+function wandSectionHSvg(md, p, g, O) {
+  const v = p.v, W = md.W, LY = wandLayers(p, g); let y = 0;
+  for (const l of LY) { l.y0 = y; l.y1 = y + l.d; y += l.d; }
+  const D = y; if (!(D > 0 && W > 0)) return "";
+  const f = Math.max(1, W / (6 * D)), X = d => d * f, Hd = D * f;
+  const k = svgKit(W, Hd, { fsBase: Math.max(W * .55, 900), ml: 2.5, mr: 6, mt: 4, mb: 4.4 });
+  const r0 = O.kreis ? (O.x1 - O.x0) / 2 : 0, ys = O.kreis ? O.y0 + r0 : (O.y0 + O.y1) / 2;
+  const core = LY.find(l => l.k === "rahmen" || l.k === "spant"), lat = LY.filter(l => l.k === "latte"), pls = LY.filter(l => l.k === "platte");
+  const holes = md.Os.filter(Q => Q.y0 < ys && (Q.kreis ? Q.y0 + (Q.x1 - Q.x0) : Q.y1) > ys).map(Q => { if (!Q.kreis) return [Q.x0, Q.x1]; const ri = kreisRi(p, Q), c = (Q.x0 + Q.x1) / 2, dy = ys - (Q.y0 + (Q.x1 - Q.x0) / 2), hw = Math.sqrt(Math.max(0, ri * ri - dy * dy)); return [c - hw, c + hw]; });
+  const front = md.sides.find(s => !s.back), back = v.bSides ? (v.bSame !== false ? front : md.sides.find(s => s.back)) : null;
+  const plate = (side, l, D2, outFront) => { if (!side || !l) return;
+    for (const q of side.rects) { if (!(q.y0 < ys && q.y1 > ys)) continue;
+      for (const [a, e] of cutSegs([[q.x0, q.x1]], holes)) {
+        if (D2) { let pos = outFront ? l.y0 : l.y1; for (const x of D2.list.slice().reverse()) { const n = pos + (outFront ? 1 : -1) * x.t; k.rect(a, X(Math.min(pos, n)), e, X(Math.max(pos, n)), LY2[(x.nr - 1) % 3], GCOL.plStroke); pos = n; } }
+        else k.rect(a, X(l.y0), e, X(l.y1), "rgba(249,115,22,.6)", "#C2410C"); } } };
+  plate(front, pls[0] && !pls[0].n.includes("hinten") ? pls[0] : null, lyOf(p, g, "bMat"), true);
+  plate(back, pls.find(l => l.n.includes("hinten")), v.bSame !== false ? lyOf(p, g, "bMat") : lyOf(p, g, "bMat2"), false);
+  for (const m of md.M) {
+    if (m.round) {
+      const R2 = m.round, d0 = core ? core.y0 : 0, d1 = d0 + m.dep, dy = ys - R2.cy;
+      if (!(m.y0 < ys && m.y1 > ys)) continue;
+      const hi = Math.sqrt(Math.max(0, R2.ri * R2.ri - dy * dy)), ho = R2.ring ? Math.sqrt(Math.max(0, R2.ro * R2.ro - dy * dy)) : null;
+      const segs = R2.ring ? [[R2.cx - ho, R2.cx - hi], [R2.cx + hi, R2.cx + ho]] : [[m.x0, R2.cx - hi], [R2.cx + hi, m.x1]];
+      for (const [a, e] of segs) if (e - a > .5) k.rect(a, X(d0), e, X(d1), "#C08A50", GCOL.dunkel);
+      continue;
+    }
+    if (!(m.y0 < ys && m.y1 > ys)) continue;
+    let d0 = core ? core.y0 : 0, d1 = core ? core.y1 : 10;
+    if (md.R) d1 = d0 + Math.min(core.d, m.dep || core.d);
+    else if (m.kind !== "panel" && m.cls === "q" && v.vTyp === "latten" && lat[0]) { d0 = lat[0].y0; d1 = lat[0].y1; if (m.qty === 2 && lat[1]) k.rect(m.x0, X(lat[1].y0), m.x1, X(lat[1].y1), WCOL.q, GCOL.dunkel); }
+    else if (m.kind !== "panel") d1 = d0 + Math.min(core.d, vLat(p).depth || core.d);
+    k.rect(m.x0, X(d0), m.x1, X(d1), WCOL[m.cls] || WCOL.frame, GCOL.dunkel);
+  }
+  const ox0 = O.kreis ? (O.x0 + O.x1) / 2 - r0 : O.x0, ox1 = O.kreis ? (O.x0 + O.x1) / 2 + r0 : O.x1;
+  wandLeibSec(k, p, g, O, D, X, false, ox0, ox1);
+  for (const xx of [ox0, ox1]) k.line(xx, -k.fs * .6, xx, Hd + k.fs * .6, "currentColor", 1, k.dash());
+  k.text((ox0 + ox1) / 2, Hd + k.fs * .9, `${O.typ === "tuer" ? "Tür" : "Fenster"} ${O.kreis ? "Ø " + fmt(2 * r0) : "lichte Breite " + fmt(ox1 - ox0)}`, `text-anchor="middle" font-size="${k.f0(k.fs * .8)}"`);
+  k.chainH([0, ox0, ox1, W], -k.fs * 1.6, true);
+  k.text(-k.fs * .2, -k.fs * 3.1, "vorne", `font-size="${k.f0(k.fs * .7)}"`);
+  k.text(W / 2, -k.fs * 3.1, `Schnitt in ${fmt(ys)} mm Höhe · Wanddicke ${fmt(D)} mm${f > 1.05 ? ` · Tiefe ×${fmt(f, 0)}` : ""}`, `text-anchor="middle" font-size="${k.f0(k.fs * .62)}"`);
+  return k.svg("Waagerechter Schnitt durch die Öffnung");
+}
+// Schnittrichtung je Position (senkrecht / waagerecht)
+const SEC_DIR = {};
+$("#main").addEventListener("click", e => { const b = e.target.closest("[data-secdir]"); if (!b) return; const [id, d] = b.dataset.secdir.split(":"); SEC_DIR[id] = d; refreshPos(id); });
+// Beplankung ein-/ausblenden (je Position, nur Anzeige)
+const BPL_HIDE = {};
+$("#main").addEventListener("change", e => { const t = e.target; if (!t.matches || !t.matches("[data-bplhide]")) return; BPL_HIDE[t.dataset.bplhide] = !t.checked; refreshPos(t.dataset.bplhide); });
+// Plattenstück der Beplankung: abwechselnd hell / dunkel, kräftige Stoßkante, Maß im Feld
+function plateSvgRect(r, mx, Y, f0, fs, sw, i, op) {
+  const x0 = Math.min(mx(r.x0), mx(r.x1)), x1 = Math.max(mx(r.x0), mx(r.x1)), w = x1 - x0, h = r.y1 - r.y0;
+  let s = `<rect x="${f0(x0)}" y="${f0(Y(r.y1))}" width="${f0(w)}" height="${f0(h)}" fill="#F97316" fill-opacity="${i % 2 ? op * 0.55 : op * 1.25}" stroke="#C2410C" stroke-width="${f0(sw * 3.2)}"/>`;
+  if (w > fs * 5 && h > fs * 2.2) s += `<text x="${f0(x0 + w / 2)}" y="${f0(Y(r.y0 + h / 2) + fs * .3)}" text-anchor="middle" font-size="${f0(fs * .75)}" fill="#C2410C" font-weight="600">${fmt(w)} × ${fmt(h)}</text>`;
+  return s;
+}
+// Fensterspante (Platte mit Kreisausschnitt bzw. Ring) in der Ansicht
+function roundSvg(m, mx, Y, f0, sw) {
+  const R2 = m.round, cx = mx(R2.cx), cy = Y(R2.cy), circ = r => `M${f0(cx - r)},${f0(cy)}a${f0(r)},${f0(r)} 0 1,0 ${f0(2 * r)},0a${f0(r)},${f0(r)} 0 1,0 ${f0(-2 * r)},0Z`;
+  const x0 = Math.min(mx(m.x0), mx(m.x1)), x1 = Math.max(mx(m.x0), mx(m.x1));
+  const outer = R2.ring ? circ(R2.ro) : `M${f0(x0)},${f0(Y(m.y1))}H${f0(x1)}V${f0(Y(m.y0))}H${f0(x0)}Z`;
+  return `<path d="${outer}${circ(R2.ri)}" fill-rule="evenodd" fill="#C08A50" fill-opacity=".9" stroke="#3B2A17" stroke-width="${f0(sw * 1.5)}"/>`;
+}
 // Öffnungen zeichnen (mx = Spiegelung der x-Werte für die Vorderansicht)
 function openingsSvg(Os, p, H, fs, sw, mx) {
   const f0 = n => Math.round(n * 10) / 10, Y = y => H - y; let s = "";
@@ -1775,10 +1998,12 @@ function wandFrontSvg(md, p) {
   const mx = md.R ? (x => W - x) : (x => x);
   const k = svgKit(W, H, { fsBase: Math.max(W, H), ml: 6, mb: 4.6, mt: 3, mr: 5 });
   // Konstruktion sichtbar (durch die Platte), Beplankung dieser Seite orange, Gegenseite gestrichelt
-  for (const m of md.M) k.rect(Math.min(mx(m.x0), mx(m.x1)), m.y0, Math.max(mx(m.x0), mx(m.x1)), m.y1, WCOL[m.cls] || WCOL.frame, GCOL.dunkel, `fill-opacity=".8"`);
-  const front = md.sides.find(s => !s.back);
-  for (const r of md.backRects) k.rect(Math.min(mx(r.x0), mx(r.x1)), r.y0, Math.max(mx(r.x0), mx(r.x1)), r.y1, "none", PL.edge, `stroke-width="${k.f0(k.sw * 2.2)}" ${k.dash()}`);
-  for (const r of front ? front.rects : []) k.rect(Math.min(mx(r.x0), mx(r.x1)), r.y0, Math.max(mx(r.x0), mx(r.x1)), r.y1, "rgba(249,115,22,.3)", PL.edge, `stroke-width="${k.f0(k.sw * 3)}"`);
+  for (const m of md.M) m.round ? k.raw(roundSvg(m, mx, k.Y, k.f0, k.sw)) : k.rect(Math.min(mx(m.x0), mx(m.x1)), m.y0, Math.max(mx(m.x0), mx(m.x1)), m.y1, WCOL[m.cls] || WCOL.frame, GCOL.dunkel, `fill-opacity=".8"`);
+  const front = md.sides.find(s => !s.back), hide = BPL_HIDE[p.id];
+  if (!hide) {
+    for (const r of md.backRects) k.rect(Math.min(mx(r.x0), mx(r.x1)), r.y0, Math.max(mx(r.x0), mx(r.x1)), r.y1, "none", PL.edge, `stroke-width="${k.f0(k.sw * 2.2)}" ${k.dash()}`);
+    (front ? front.rects : []).forEach((r, i) => k.raw(plateSvgRect(r, mx, k.Y, k.f0, k.fs, k.sw, i, .3)));
+  }
   k.raw(openingsSvg(Os, p, H, k.fs, k.sw, mx));
   // Maße: gesamt, Öffnungen, Plattenstöße
   k.chainH([0, W], -k.fs * 3.4);
@@ -1848,7 +2073,8 @@ function wandTopDetail(md, p, g) {
       const side = l.n.includes("hinten") ? md.sides.find(s => s.back) || md.sides[0] : md.sides.find(s => !s.back);
       for (const r of side ? side.rects : []) {
         if (!(ys >= r.y0 && ys <= r.y1)) continue;
-        for (const [a, e] of cutSegs([[Math.max(0, Math.min(mx(r.x0), mx(r.x1))), Math.min(Xd, Math.max(mx(r.x0), mx(r.x1)))]], gaps)) k.rect(a, y0, e, y1, "rgba(249,115,22,.5)", GCOL.plStroke);
+        const back = l.n.includes("hinten"), D = back ? (v.bSame !== false ? lyOf(p, g, "bMat") : lyOf(p, g, "bMat2")) : lyOf(p, g, "bMat");
+        for (const [a, e] of cutSegs([[Math.max(0, Math.min(mx(r.x0), mx(r.x1))), Math.min(Xd, Math.max(mx(r.x0), mx(r.x1)))]], gaps)) { k.rect(a, y0, e, y1, "rgba(249,115,22,.5)", GCOL.plStroke); if (D) lyRects(k, D, a, e, back ? y0 : y1, back ? 1 : -1, false); }
       }
     } else if (l.k === "rahmen" || l.k === "spant") {
       for (const m of secs) {
@@ -1881,8 +2107,13 @@ function wandLegend(md, front) {
 }
 function wandDraw(p, r) {
   const md = r.model;
-  let h = `<h4>${md.R ? "Rückansicht (Rahmenseite)" : "Ansicht von vorn (Platte durchsichtig)"}</h4>${wandSvg(md, p)}${wandLegend(md)}`;
+  const tg = md.sides.length ? `<label class="chk noprint" style="font-size:12.5px;margin:2px 0"><input type="checkbox" data-bplhide="${p.id}"${BPL_HIDE[p.id] ? "" : " checked"}> Beplankung anzeigen</label>` : "";
+  let h = `<h4>${md.R ? "Rückansicht (Rahmenseite)" : "Ansicht von vorn (Platte durchsichtig)"}</h4>${tg}${wandSvg(md, p)}${wandLegend(md)}`;
   if (md.sides.length) h += `<h4>${md.R ? "Vorderansicht (Plattenseite)" : "Vorderansicht Beplankung"}</h4>${wandFrontSvg(md, p)}${wandLegend(md, true)}`;
+  const sd = SEC_DIR[p.id] || "v";
+  if (md.Os.length) h += `<div class="row noprint" style="gap:4px;margin:10px 0 0"><span class="muted" style="font-size:12.5px">Schnitt durch die Öffnung:</span><button class="btn sm${sd === "v" ? " pri" : ""}" data-secdir="${p.id}:v">senkrecht</button><button class="btn sm${sd === "h" ? " pri" : ""}" data-secdir="${p.id}:h">waagerecht</button></div>`;
+  for (const O of md.Os) h += `<h4>Schnitt ${sd === "h" ? "waagerecht" : "senkrecht"} durch ${O.typ === "tuer" ? "die Tür" : O.kreis ? "das runde Fenster" : "das Fenster"} (Mitte, ${sd === "h" ? "von oben gesehen" : "von links gesehen"})</h4>${sd === "h" ? wandSectionHSvg(md, p, r.g, O) : wandSectionSvg(md, p, r.g, O)}` +
+    legend([[WCOL.frame, "Rahmen / Spanten"], [WCOL.q, "Querlatten"], [WCOL.open, "Stiele / Sturz / Riegel"], md.M.some(m => m.round) && ["#C08A50", "Fensterspante"], md.sides.length && ["rgba(249,115,22,.6)", "Beplankung"], p.v.lTyp && p.v.lTyp !== "keine" && ["#0D9488", "Leibung"]]);
   h += `<h4>Draufsicht (Schnitt, Übersicht)</h4>${wandTopSvg(md, p, r.g)}`;
   h += `<h4>Draufsicht Detail (maßstäblich, Lattenquerschnitte)</h4>${wandTopDetail(md, p, r.g)}`;
   return h;
@@ -1986,6 +2217,8 @@ function podestDraw(p, g) {
     if (S2.li) k.rect(U.bx0, U.by1 - bt, U.bx1, U.by1, PL.fill, PL.edge);
     if (S2.vo) k.rect(U.bx0, U.y0, U.bx0 + bt, U.y1, PL.fill, PL.edge);
     if (S2.hi) k.rect(U.bx1 - bt, U.y0, U.bx1, U.y1, PL.fill, PL.edge);
+    { const D = lyOf(p, g, "blMat"); if (D) { if (S2.re) lyRects(k, D, U.bx0, U.bx1, U.by0 + bt, -1, false); if (S2.li) lyRects(k, D, U.bx0, U.bx1, U.by1 - bt, 1, false);
+      if (S2.vo) lyRects(k, D, U.y0, U.y1, U.bx0 + bt, -1, true); if (S2.hi) lyRects(k, D, U.y0, U.y1, U.bx1 - bt, 1, true); } }
   }
   k.sheet(0, 0, L, B, dm, fForce(p));
   const RmP = rollModel(p, g);
@@ -2007,7 +2240,7 @@ function podestDraw(p, g) {
     const Hs = za ? dt + 80 : g("H"), ft = fuH(p), Hu = Hs - dt;
     const s = svgKit(L, Hs, { fsBase: Math.max(L, 1200) });
     s.line(-s.fs, 0, L + s.fs, 0, "currentColor", 1.5);
-    s.sheet(0, Hu, L, Hs, dm);
+    s.sheet(0, Hu, L, Hs, dm); { const D = deckLayers(p, g, "dMat", "dLagen"); if (D.n > 1) lyRects(s, D, 0, L, Hu, 1, false); }
     let bb = 0;
     s.raw(`<g transform="translate(${s.f0(U.x0)} 0)">`);
     ((L, g) => {
@@ -2042,6 +2275,7 @@ function podestDraw(p, g) {
   if (RmP) out += rollDetail(p, g, RmP);
   out += legend([
     !za && [GCOL.holz, lat ? "Rahmen" : "Längsspanten"], !za && [GCOL.hell, lat ? "Querriegel" : "Querspanten"], lat && [GCOL.teal, "Stiele"],
+    ...lyLegend(deckLayers(p, g, "dMat", "dLagen"), lyOf(p, g, "blMat")),
     za && [GCOL.metall, "Metallzarge"], v.leisten && !za && [GCOL.leiste, "Leisten"], ["rgba(249,115,22,.5)", "Deckplatte (gestrichelt = Stöße)"], !za && v.blMat && ["rgba(249,115,22,.55)", "Blende (unter der Deckplatte)"], !za && v.fuOn && ["rgba(100,116,139,.6)", "Füße"], !za && v.tafOn && ["#DB2777", "Tafelecken"], RmP && ["#DB2777", "Röllchen / Hohlkehle"],
   ]);
   return out;
@@ -2053,7 +2287,7 @@ function podestStirn(p, g) {
   if (!(B > 0 && Hs > 0)) return "";
   const s = svgKit(B, Hs, { fsBase: Math.max(B, 1000) });
   s.line(-s.fs, 0, B + s.fs, 0, "currentColor", 1.5);
-  s.sheet(0, Hu, B, Hs, dm);
+  s.sheet(0, Hu, B, Hs, dm); { const D = deckLayers(p, g, "dMat", "dLagen"); if (D.n > 1) lyRects(s, D, 0, B, Hu, 1, false); }
   const lw = nums(matById(v.lMat)?.profil)[1] || 28, U = podUK(p, g), GS = podGeo(p, g), ft = fuH(p), S2 = blSides(p), bt = U.bt;
   // von vorn gesehen liegt links (y = B) links im Bild; beim Schrägpodest Blick von hinten
   const tx = GS.schr ? U.y0 : B - U.y1;
@@ -2237,6 +2471,9 @@ function treppeDraw(p, g) {
   if (md.foot) k.rect(md.foot.x0, md.foot.y0, md.foot.x1, md.foot.y1, GCOL.leiste);
   for (const t of md.treads) k.rect(t.x0, t.y0, t.x1, t.y1, GCOL.hell);
   for (const r of md.risers) k.rect(r.x0, r.y0, r.x1, r.y1, "#E8C08F");
+  { const TD = lyOf(p, g, "tMat"), SD = lyOf(p, g, "sMat");
+    if (TD) for (const t of md.treads) lyRects(k, TD, t.x0, t.x1, t.y1 - TD.total, 1, false);
+    if (SD) for (const r of md.risers) lyRects(k, SD, r.y0, r.y1, r.x1, -1, true); }
   for (const q of md.kantel) k.rect(q.x0, q.y0, q.x1, q.y1, GCOL.teal);
   // Maße
   k.chainH([0, LL], -k.fs * 1.8);
@@ -2363,6 +2600,7 @@ function podSchraegSide(p, g, G) {
   if (v.dFront === "schraeg") deck = podDeckSchraeg(G, S);
   else deck = [[G.xs, G.yTop(G.xs)], [S, G.Hh], [S, bot(S)], [G.xs + G.dt * sin, G.yTop(G.xs) - G.dt * cos]];
   s.poly(deck, PL.fill, PL.edge, `fill-opacity=".55"`);
+  { const D = deckLayers(p, g, "dMat", "dLagen"); if (D.n > 1) lyLines(s, D, v.dFront === "schraeg" ? 0 : G.xs, S, G.yTop, c => c / (Math.cos(G.ang) || 1)); }
   if (v.blMat) {
     const S2 = blSides(p), bt = U.bt || Math.max(s.sw * 5, thick(matById(v.blMat)) || 10);
     const loEnd = AB ? S2.re : S2.vo, hiEnd = AB ? S2.li : S2.hi, face = AB ? S2.hi : S2.re;
@@ -2393,7 +2631,7 @@ function podFrontB(p, g, G) {
     if (front - b > G.ft) s.rect(U.x0, front - b, U.x1, front, GCOL.holz);
     if (v.unten) s.rect(U.x0, G.ft, U.x1, G.ft + b, GCOL.holz);
   } else if (front > G.ft + 1) s.rect(U.x0, G.ft, U.x1, front, GCOL.holz);
-  s.rect(0, yb, L, G.Hv, PL.fill, PL.edge, `fill-opacity=".55"`);
+  s.rect(0, yb, L, G.Hv, PL.fill, PL.edge, `fill-opacity=".55"`); { const D = deckLayers(p, g, "dMat", "dLagen"); if (D.n > 1) lyRects(s, D, 0, L, G.Hv - G.dv, 1, false); }
   const S2 = blSides(p);
   if (v.blMat && S2.re && yb > 1) s.rect(U.bx0, 0, U.bx1, yb, "rgba(249,115,22,.3)", PL.edge, `stroke-width="${s.f0(s.sw * 3)}"`);
   s.chainH([0, L], -s.fs * 1.8);
@@ -2621,6 +2859,11 @@ function dxfParse(text) {
     if (sec === "HEADER" && c === 9 && v === "$INSUNITS") { out.unit = parseInt((pairs[i + 1] || [])[1], 10) || 0; i += 2; continue; }
     if (sec !== "ENTITIES" || c !== 0) { i++; continue; }
     const e = ent(), layer = get(e, 8) || "0";
+    // Papierbereich (Layout: Zeichnungsrahmen, Schriftfeld, Ansichtsfenster) überspringen
+    if (String(get(e, 67) || "").trim() === "1") {
+      if (e.type === "POLYLINE") { while (i < pairs.length && pairs[i][1] !== "SEQEND") i++; if (i < pairs.length) ent(); }
+      out.skipped.papier = (out.skipped.papier || 0) + 1; continue;
+    }
     if (e.type === "LWPOLYLINE") {
       const pts = []; let last = null;
       for (const [cc, vv] of e.codes) {
@@ -2642,7 +2885,7 @@ function dxfParse(text) {
       out.shapes.push({ layer, kreis: true, cx: +get(e, 10), cy: +get(e, 20), r: +get(e, 40) });
     } else if (e.type === "LINE") {
       out.lines.push({ layer, a: [+get(e, 10), +get(e, 20)], b: [+get(e, 11), +get(e, 21)] });
-    } else if (e.type === "INSERT") out.skipped.block++;
+    } else if (e.type === "INSERT") { if (!String(get(e, 2) || "").startsWith("*")) out.skipped.block++; }   // *X…, *D…: Ansichten, Bemaßungen, interne Blöcke
     else if (e.type === "ELLIPSE") out.skipped.ellipse++;
     else if (e.type === "SPLINE") out.skipped.spline++;
     else if (e.type === "ARC") out.skipped.bogen++;
@@ -2703,9 +2946,18 @@ function dxfPlates(D, layers, fac) {
   // innenliegende Konturen sind Ausschnitte der umgebenden Platte
   sh.sort((a, b) => b.area - a.area);
   const plates = [];
+  // Umriss (x0, y0, x1, y1) und Schwerpunkt einer Kontur
+  const bb = s => s.kreis ? [s.cx - s.r, s.cy - s.r, s.cx + s.r, s.cy + s.r] : [Math.min(...s.pts.map(q => q[0])), Math.min(...s.pts.map(q => q[1])), Math.max(...s.pts.map(q => q[0])), Math.max(...s.pts.map(q => q[1]))];
+  const cen = s => { if (s.kreis) return [s.cx, s.cy]; let A = 0, X = 0, Y = 0; const P = s.pts;
+    for (let i = 0; i < P.length; i++) { const [x1, y1] = P[i], [x2, y2] = P[(i + 1) % P.length], c = x1 * y2 - x2 * y1; A += c; X += (x1 + x2) * c; Y += (y1 + y2) * c; }
+    return Math.abs(A) > 1e-9 ? [X / (3 * A), Y / (3 * A)] : P[0]; };
+  const inside = (pt, q) => q.kreis ? Math.hypot(pt[0] - q.cx, pt[1] - q.cy) < q.r - 0.5 : inPoly(pt, q.pts);
   for (const s of sh) {
-    const ref = s.kreis ? [s.cx, s.cy] : s.pts[0];
-    const host = plates.find(q => q.area > s.area && (q.kreis ? Math.hypot(ref[0] - q.cx, ref[1] - q.cy) < q.r : inPoly(ref, q.pts)));
+    // Ausschnitt nur, wenn die Kontur vollständig mit Abstand in der Platte liegt (Nachbarplatten teilen sich Kanten!)
+    const b = bb(s), c = cen(s), pts = s.kreis ? [[s.cx - s.r, s.cy], [s.cx + s.r, s.cy], [s.cx, s.cy - s.r], [s.cx, s.cy + s.r]] : s.pts;
+    const host = plates.find(q => { if (!(q.area > s.area)) return false; const B = bb(q);
+      if (!(b[0] > B[0] + 0.5 && b[1] > B[1] + 0.5 && b[2] < B[2] - 0.5 && b[3] < B[3] - 0.5)) return false;
+      return inside(c, q) && pts.every(pt => inside(pt, q)); });
     if (host) { host.holes = (host.holes || []).concat([s]); continue; }
     plates.push(s);
   }
@@ -2788,15 +3040,31 @@ async function dxfImport(p) {
   if (!p.name) p.name = file.name.replace(/\.dxf$/i, "");
   saveProject(); render(); toast(`${R.plates.length} Platten aus „${file.name}“ übernommen.`);
 }
+// DXF-Platten um 90° drehen (dir 1 = im Uhrzeigersinn, −1 = dagegen); Umriss bleibt links unten bei 0/0
+function dxfRotate(p, dir) {
+  const D = p.dxf, W = D.W, H = D.H, r1 = n => Math.round(n * 10) / 10;
+  const T = dir > 0 ? ([x, y]) => [r1(y), r1(W - x)] : ([x, y]) => [r1(H - y), r1(x)];
+  const box = q => { const c = [[q.x0, q.y0], [q.x1, q.y0], [q.x1, q.y1], [q.x0, q.y1]].map(T); q.x0 = Math.min(...c.map(a => a[0])); q.x1 = Math.max(...c.map(a => a[0])); q.y0 = Math.min(...c.map(a => a[1])); q.y1 = Math.max(...c.map(a => a[1])); };
+  for (const q of D.plates) {
+    if (q.pts) q.pts = q.pts.map(T);
+    if (q.cx !== undefined) [q.cx, q.cy] = T([q.cx, q.cy]);
+    box(q);
+    if (q.f === "rect" && q.axis) [q.w, q.h] = [q.h, q.w];
+    for (const hh of q.holes || []) { if (hh.pts) hh.pts = hh.pts.map(T); if (hh.cx !== undefined) [hh.cx, hh.cy] = T([hh.cx, hh.cy]); }
+  }
+  D.W = H; D.H = W; p.v.L = String(Math.round(D.W)); p.v.B = String(Math.round(D.H));
+}
 function dxfBox(p) {
   const D = p.dxf;
   return `<div class="fh">Import aus CAD (DXF)</div><div style="grid-column:1/-1">
     ${D ? `<div class="hint" style="margin:0 0 6px">Aus <b>${esc(D.file)}</b>: ${D.plates.length} Platten, ${fmt(D.area / 1e6, 2)} m², Umriss ${fmt(D.W)} × ${fmt(D.H)} mm</div>
       <div class="tblwrap" style="max-height:220px;overflow:auto;margin-bottom:6px">${dxfSummary(D)}</div>` : `<p class="hint" style="margin:0 0 6px">Bodenplatten aus einer AutoCAD-Zeichnung übernehmen: jede Platte als geschlossene Kontur (Polylinie / Rechteck) oder Kreis, in AutoCAD als DXF speichern.</p>`}
-    <div class="row"><button class="btn sm" data-dxfimp>${D ? "Andere DXF-Datei …" : "DXF-Datei importieren …"}</button>${D ? `<button class="btn sm" data-dxfdel>Import entfernen (wieder Länge × Breite)</button>` : ""}</div></div>`;
+    <div class="row"><button class="btn sm" data-dxfimp>${D ? "Andere DXF-Datei …" : "DXF-Datei importieren …"}</button>${D ? `<button class="btn sm" data-dxfrot="-1" title="Zeichnung 90° gegen den Uhrzeigersinn drehen">↺ 90° drehen</button><button class="btn sm" data-dxfrot="1" title="Zeichnung 90° im Uhrzeigersinn drehen">↻ 90° drehen</button><button class="btn sm" data-dxfdel>Import entfernen (wieder Länge × Breite)</button>` : ""}</div></div>`;
 }
 $("#main").addEventListener("click", async e => {
   if (TAB !== "pos") return;
+  const rb = e.target.closest("[data-dxfrot]");
+  if (rb) { const p = posById(rb.closest(".pos").dataset.id); if (p && p.dxf) { dxfRotate(p, +rb.dataset.dxfrot); saveProject(); const y = window.scrollY; render(); window.scrollTo(0, y); } return; }
   const b = e.target.closest("[data-dxfimp],[data-dxfdel]"); if (!b) return;
   const p = posById(b.closest(".pos").dataset.id); if (!p) return;
   if (b.dataset.dxfimp !== undefined) await dxfImport(p);
@@ -2816,7 +3084,10 @@ function dxfCalc(p, g, o, DL) {
     }
   }
   const nonRect = D.plates.filter(q => q.f !== "rect" || q.holes);
-  if (nonRect.length) { o.qty("fl.rund", nonRect.length * DL.n); o.qty("fl.kontur", nonRect.reduce((s, q) => s + (q.f === "rect" ? q.per - 2 * (q.w + q.h) : q.per), 0) / 1000 * DL.n); }   // Rechteck mit Ausschnitt: nur der Ausschnitt
+  // Ausschnitte (innere Konturen) – Fläche je Lage
+  const ausA = D.plates.reduce((s, q) => s + (q.holes || []).reduce((t, hh) => t + (hh.kreis ? Math.PI * hh.r * hh.r : Math.abs(polyArea2(hh.pts))), 0), 0);
+  if (ausA > 0) o.qty("fl.ausM2", ausA / 1e6 * DL.n);
+  if (nonRect.length) { o.qty("fl.rund", nonRect.length * DL.n); o.qty("fl.rundM2", nonRect.reduce((s, q) => s + q.area, 0) / 1e6 * DL.n); o.qty("fl.kontur", nonRect.reduce((s, q) => s + (q.f === "rect" ? q.per - 2 * (q.w + q.h) : q.per), 0) / 1000 * DL.n); }   // Rechteck mit Ausschnitt: nur der Ausschnitt
   const G = dxfGroups(D);
   o.dim(`DXF „${D.file}“: ${D.plates.length} Platten, ${fmt(D.area / 1e6, 2)} m² – ` + G.map(x => `${x.n}× ${dxfLabel(x.q)}`).join(", "));
   if (nonRect.length) o.note(`${nonRect.length} runde Platten / Sonderformen: Material als Rohling (umschließendes Rechteck), Fläche für Arbeitszeit mit der echten Kontur gerechnet.`, true);
@@ -3231,7 +3502,7 @@ function soufDraw(p, g) {
     k.poly([[S2.xL, S2.y0], [S2.xL + S2.tS, S2.y0], [S2.xL + xs(yS) + S2.tS, yS], [S2.xL + xs(yS), yS]], SP);
     k.poly([[S2.xR - S2.tS, S2.y0], [S2.xR, S2.y0], [S2.xR - xs(yS), yS], [S2.xR - xs(yS) - S2.tS, yS]], SP);
     const rx0 = S2.jRS === "zwischen" ? S2.xb0 + S2.tS : S2.xb0, rx1 = S2.jRS === "zwischen" ? S2.xb1 - S2.tS : S2.xb1;
-    k.rect(rx0, S2.y1 - S2.tR, rx1, S2.y1, RW, GCOL.dunkel);
+    k.rect(rx0, S2.y1 - S2.tR, rx1, S2.y1, RW, GCOL.dunkel); lyRects(k, lyOf(p, g, "rMat"), rx0, rx1, S2.y1 - S2.tR, 1, false);
     k.chainH([0, S2.GL], -k.fs * 1.8);
     k.chainH([0, S2.xL, S2.xR, S2.GL], -k.fs * .6, true);
     k.chainV([0, S2.GT], -k.fs * 1.6, false, true);
@@ -3244,27 +3515,31 @@ function soufDraw(p, g) {
   // Vorderansicht (offene Seite)
   { const H = z0 + Math.max(S2.Hv, S2.zt(S2.HT / 2)), k = svgKit(S2.GL, H, { fsBase: Math.max(S2.GL, H, 1200) });
     k.line(-k.fs, 0, S2.GL + k.fs, 0, "currentColor", 1.5);
-    k.rect(0, 0, S2.GL, z0, GCOL.platte, GCOL.plStroke);
+    k.rect(0, 0, S2.GL, z0, GCOL.platte, GCOL.plStroke); lyRects(k, lyOf(p, g, "gMat"), 0, S2.GL, 0, 1, false);
     const rx0 = S2.jRS === "zwischen" ? S2.xb0 + S2.tS : S2.xb0, rx1 = S2.jRS === "zwischen" ? S2.xb1 - S2.tS : S2.xb1;
     k.rect(rx0, z0, rx1, z0 + S2.rH, RW, GCOL.dunkel, k.dash());
     const top0 = S2.sTop(0);
     k.rect(S2.xL, z0, S2.xL + S2.tS, z0 + top0, SP); k.rect(S2.xR - S2.tS, z0, S2.xR, z0 + top0, SP);
+    { const D = lyOf(p, g, "sMat"); lyRects(k, D, z0, z0 + top0, S2.xL + S2.tS, -1, true); lyRects(k, D, z0, z0 + top0, S2.xR - S2.tS, 1, true); }
     const dx0 = S2.jDS === "zwischen" ? S2.xL + S2.tS : S2.xL, dx1 = S2.jDS === "zwischen" ? S2.xR - S2.tS : S2.xR, zTop = Math.max(S2.Hv, S2.zt(S2.HT / 2));
     if (zTop > S2.Hv + 1) k.rect(dx0, z0 + zTop - S2.tD, dx1, z0 + zTop, "rgba(249,115,22,.25)", GCOL.plStroke, k.dash());
-    k.rect(dx0, z0 + S2.Hv - S2.tD, dx1, z0 + S2.Hv, DK, GCOL.plStroke);
+    k.rect(dx0, z0 + S2.Hv - S2.tD, dx1, z0 + S2.Hv, DK, GCOL.plStroke); lyRects(k, lyOf(p, g, "dMat"), dx0, dx1, z0 + S2.Hv - S2.tD, 1, false);
     k.chainH([0, S2.GL], -k.fs * 1.8); k.chainH([S2.xL, S2.xR], z0 + zTop + k.fs * 1.2, true);
     k.chainV([0, z0, z0 + S2.Hv], -k.fs * 1.6, false, true);
     out += `<h4>Vorderansicht (offene Seite, Rückwand gestrichelt)</h4>` + k.svg("Vorderansicht Souffleurkasten"); }
   // Seitenansicht von rechts (vorne links, hinten rechts)
   { const k = svgKit(S2.GT, Htot, { fsBase: Math.max(S2.GT, Htot, 1200) });
     k.line(-k.fs, 0, S2.GT + k.fs, 0, "currentColor", 1.5);
-    k.rect(0, 0, S2.GT, z0, GCOL.platte, GCOL.plStroke);
+    k.rect(0, 0, S2.GT, z0, GCOL.platte, GCOL.plStroke); lyRects(k, lyOf(p, g, "gMat"), 0, S2.GT, 0, 1, false);
     if (aOn) k.rect(aV, 0, aV + aT, z0, "rgba(15,23,42,.6)", GCOL.plStroke, k.dash());
     k.poly([[S2.y0, z0], ...S2.prof.map(([s, z]) => [S2.y0 + s, z0 + z]), [S2.y0 + S2.sD, z0]], SP);
     const N = 30, top = [], bot = [];
     for (let i = 0; i <= N; i++) { const s = S2.dD * i / N, z = S2.zt(s); top.push([S2.y0 + s, z0 + z]); bot.push([S2.y0 + s, z0 + z - S2.tD]); }
     k.poly([...top, ...bot.reverse()], DK, GCOL.plStroke);
-    k.rect(S2.y1 - S2.tR, z0, S2.y1, z0 + S2.rH, RW, GCOL.dunkel);
+    { const D = lyOf(p, g, "dMat"); if (D) { let c = 0; for (const x of D.list) { const c0 = c, c1 = c + x.t; c = c1; const tp = [], bt = [];
+        for (let i = 0; i <= N; i++) { const s = S2.dD * i / N, z = z0 + S2.zt(s) - S2.tD; tp.push([S2.y0 + s, z + c1]); bt.push([S2.y0 + s, z + c0]); }
+        k.poly([...tp, ...bt.reverse()], LY2[(x.nr - 1) % 3], GCOL.plStroke); } } }
+    k.rect(S2.y1 - S2.tR, z0, S2.y1, z0 + S2.rH, RW, GCOL.dunkel); lyRects(k, lyOf(p, g, "rMat"), z0, z0 + S2.rH, S2.y1 - S2.tR, 1, true);
     if (S2.jDS === "gehrung" || S2.jRD === "gehrung") { const s = S2.HT, z = z0 + S2.zt(s); if (S2.jRD === "gehrung") k.line(S2.y1 - S2.tR, z - S2.tD, S2.y1, z, GCOL.dunkel, 2); }
     k.chainH([0, S2.GT], -k.fs * 1.8);
     k.chainH([0, S2.y0, S2.y1, S2.GT], -k.fs * .6, true);
@@ -3273,9 +3548,39 @@ function soufDraw(p, g) {
     if (S2.Hv !== S2.zt(S2.HT) || S2.geb) { const ang = Math.atan2(S2.Hv - S2.Hh, S2.HT) * 180 / Math.PI; k.text((S2.y0 + S2.y1) / 2, z0 + S2.zt(S2.HT / 2) + k.fs * .6, S2.geb ? `Stich ${fmt(S2.st)}` : `${fmt(ang, 1)}°`, `text-anchor="middle" font-size="${k.f0(k.fs * .8)}"`); }
     k.text(k.fs * .2, -k.fs * 2.9, "vorne", `font-size="${k.f0(k.fs * .7)}"`); k.text(S2.GT - k.fs * .2, -k.fs * 2.9, "hinten", `text-anchor="end" font-size="${k.f0(k.fs * .7)}"`);
     out += `<h4>Seitenansicht von rechts</h4>` + k.svg("Seitenansicht Souffleurkasten"); }
-  return out + legend([[GCOL.platte, "Grundplatte"], [SP, "Seitenspanten"], [DK, "Deckplatte"], [RW, "Rückwand"], aOn && ["rgba(15,23,42,.55)", "Ausschnitt"]]);
+  return out + legend([[GCOL.platte, "Grundplatte"], [SP, "Seitenspanten"], [DK, "Deckplatte"], [RW, "Rückwand"], aOn && ["rgba(15,23,42,.55)", "Ausschnitt"], ...lyLegend(lyOf(p, g, "gMat"), lyOf(p, g, "sMat"), lyOf(p, g, "dMat"), lyOf(p, g, "rMat"))]);
 }
 
+/* ----- Plattenlagen in Grafiken: jede Lage einzeln, Farbe je Lage (1 orange, 2 hell, 3 dunkel) */
+const LY2 = ["rgba(249,115,22,.6)", "rgba(253,186,116,.85)", "rgba(154,52,18,.8)"];
+const LY3 = ["#F97316", "#FDBA74", "#9A3412"], LY3W = ["#D29B5B", "#EBC898", "#8B5E34"];
+// Lagenaufbau eines Materialfelds (von unten/innen nach oben/außen) – null bei nur 1 Lage
+function lyOf(p, g, key, lk) {
+  const f = FIELDS[p.typ] && FIELDS[p.typ][key]; lk = lk || (f && f.lk);
+  if (!lk || !p.v[key]) return null;
+  const D = deckLayers(p, g, key, lk); return D.n > 1 ? D : null;
+}
+// 2D: Lagen als Streifen; stapeln ab „start“ in Richtung dir (+1 / −1), quer dazu von f0 bis f1; horiz = Stapel entlang x
+function lyRects(k, D, f0, f1, start, dir, horiz) {
+  if (!D) return; let pos = start;
+  for (const x of D.list) { const a = pos, b = pos + dir * x.t; pos = b;
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    if (horiz) k.rect(lo, f0, hi, f1, LY2[(x.nr - 1) % 3], GCOL.plStroke); else k.rect(f0, lo, f1, hi, LY2[(x.nr - 1) % 3], GCOL.plStroke); }
+}
+// 2D: Lagengrenzen als Linien parallel zu einer Oberkante (Schrägen): top(s) = Oberkante, off(c) = senkrechter Abstand für Dicke c
+function lyLines(k, D, s0, s1, top, off) {
+  if (!D) return; let c = 0;
+  for (const x of D.list.slice().reverse().slice(0, -1)) { c += x.t; const pts = [];
+    for (let i = 0; i <= 24; i++) { const s = s0 + (s1 - s0) * i / 24; pts.push([s, top(s) - off(c, s)]); }
+    k.raw(`<polyline points="${pts.map(([a, b]) => k.f0(a) + "," + k.f0(k.Y(b))).join(" ")}" fill="none" stroke="${GCOL.dunkel}" stroke-width="${k.f0(k.sw * 2)}"/>`); }
+}
+const lyLegend = (...Ds) => { const n = Math.max(0, ...Ds.filter(Boolean).map(D => D.n)); return n > 1 ? [[LY2[0], "Lage 1"], [LY2[1], "Lage 2"], n > 2 && [LY2[2], "Lage 3"]] : []; };
+// 3D: Quader in Lagen teilen; axis 0/1/2 = x/y/z, ab start in Richtung dir
+function v3stack(F, D, b, axis, start, dir, pal, k) {
+  let pos = start;
+  for (const x of D.list) { const a = pos, e = pos + dir * x.t; pos = e; const q = b.slice(); q[axis] = Math.min(a, e); q[axis + 3] = Math.max(a, e);
+    v3box(F, q[0], q[1], q[2], q[3], q[4], q[5], pal[(x.nr - 1) % 3], k); }
+}
 /* ===================================================================== 3D-Ansicht (eigener kleiner Zeichner, ohne Bibliothek) */
 // Flächen: { p: [[x,y,z],…], n: [nx,ny,nz], c: Farbe, k: Art }  –  x = Länge/Breite, y = Tiefe (vorne → hinten), z = Höhe
 const V3C = { platte: "#F97316", latte: "#D29B5B", spant: "#D29B5B", rueck: "#EA8A3C", sonder: "#DB2777", loch: "#0F172A", grund: "#F59E0B" };
@@ -3323,30 +3628,34 @@ function v3model(p, g) {
       const t = x.t || 19;
       if (p.dxf) for (const q of p.dxf.plates) {
         const poly = q.f === "kreis" ? v3circle(q.cx, q.cy, q.d / 2) : q.pts;
-        v3extrude(F, poly, z, z + t, (u, v, w) => [u, v, w], V3C.platte, "platte");
+        v3extrude(F, poly, z, z + t, (u, v, w) => [u, v, w], DL.n > 1 ? LY3[(x.nr - 1) % 3] : V3C.platte, "platte");
         for (const h of q.holes || []) v3hole(F, h.kreis ? v3circle(h.cx, h.cy, h.r) : h.pts, z + t);
-      } else { const m = matById(x.mat); for (const s of splitLayout(L, B, num(m?.length) || 0, num(m?.width) || 0, fForce(p))) v3box(F, s.x + 1, s.y + 1, z, s.x + s.w - 1, s.y + s.h - 1, z + t, V3C.platte, "platte"); }
+      } else { const m = matById(x.mat); for (const s of splitLayout(L, B, num(m?.length) || 0, num(m?.width) || 0, fForce(p))) v3box(F, s.x + 1, s.y + 1, z, s.x + s.w - 1, s.y + s.h - 1, z + t, DL.n > 1 ? LY3[(x.nr - 1) % 3] : V3C.platte, "platte"); }
       z += t;
     }
   } else if (p.typ === "souffleur") {
     const S2 = soufGeo(p, g), z0 = S2.tG, v = p.v;
     // Grundplatte mit rechteckigem Ausschnitt
-    v3box(F, 0, 0, 0, S2.GL, S2.GT, z0, V3C.grund, "platte");
+    { const D = lyOf(p, g, "gMat"); if (D) v3stack(F, D, [0, 0, 0, S2.GL, S2.GT, z0], 2, 0, 1, LY3, "platte"); else v3box(F, 0, 0, 0, S2.GL, S2.GT, z0, V3C.grund, "platte"); }
     if (v.aOn !== false) { const aX = g("aX"), aV = g("aV"), aB = g("aB"), aT = g("aT"); v3hole(F, [[aX, aV], [aX + aB, aV], [aX + aB, aV + aT], [aX, aV + aT]], z0); }
     // Seitenspanten (Profil in s/z, Dicke nach innen; bei schmalerem Grundriss schräg)
     const prof = [[0, 0], ...S2.prof, [S2.sD, 0]], sl = s => S2.dx * s / (S2.HT || 1);
-    v3extrude(F, prof, 0, S2.tS, (s, zz, w) => [S2.xL + sl(s) + w, S2.y0 + s, z0 + zz], V3C.spant, "spant");
-    v3extrude(F, prof, 0, S2.tS, (s, zz, w) => [S2.xR - sl(s) - w, S2.y0 + s, z0 + zz], V3C.spant, "spant");
+    { const D = lyOf(p, g, "sMat"), L = D ? D.list : [{ nr: 1, t: S2.tS }]; let w = S2.tS;      // innen (w = tS) → außen (w = 0)
+      for (const x of L) { const w1 = w, w0 = w - x.t; w = w0; const c = D ? LY3W[(x.nr - 1) % 3] : V3C.spant;
+        v3extrude(F, prof, w0, w1, (s, zz, ww) => [S2.xL + sl(s) + ww, S2.y0 + s, z0 + zz], c, "spant");
+        v3extrude(F, prof, w0, w1, (s, zz, ww) => [S2.xR - sl(s) - ww, S2.y0 + s, z0 + zz], c, "spant"); } }
     // Deckplatte als Streifen entlang der Oberkante
     const N = S2.geb ? 16 : 1, inn = S2.jDS === "zwischen" ? S2.tS : 0;
     for (let i = 0; i < N; i++) {
       const s0 = S2.dD * i / N, s1 = S2.dD * (i + 1) / N, za = z0 + S2.zt(s0), zb = z0 + S2.zt(s1);
       const xa0 = S2.xL + sl(s0) + inn, xa1 = S2.xR - sl(s0) - inn, xb0 = S2.xL + sl(s1) + inn, xb1 = S2.xR - sl(s1) - inn;
-      v3hexa(F, [[xa0, S2.y0 + s0, za - S2.tD], [xa1, S2.y0 + s0, za - S2.tD], [xb1, S2.y0 + s1, zb - S2.tD], [xb0, S2.y0 + s1, zb - S2.tD], [xa0, S2.y0 + s0, za], [xa1, S2.y0 + s0, za], [xb1, S2.y0 + s1, zb], [xb0, S2.y0 + s1, zb]], V3C.platte, "platte");
+      const DD = lyOf(p, g, "dMat"), LL = DD ? DD.list : [{ nr: 1, t: S2.tD }]; let c = 0;
+      for (const x of LL) { const b0 = c, b1 = c + x.t; c = b1;
+        v3hexa(F, [[xa0, S2.y0 + s0, za - S2.tD + b0], [xa1, S2.y0 + s0, za - S2.tD + b0], [xb1, S2.y0 + s1, zb - S2.tD + b0], [xb0, S2.y0 + s1, zb - S2.tD + b0], [xa0, S2.y0 + s0, za - S2.tD + b1], [xa1, S2.y0 + s0, za - S2.tD + b1], [xb1, S2.y0 + s1, zb - S2.tD + b1], [xb0, S2.y0 + s1, zb - S2.tD + b1]], DD ? LY3[(x.nr - 1) % 3] : V3C.platte, "platte"); }
     }
     // Rückwand
     const rx0 = S2.jRS === "zwischen" ? S2.xb0 + S2.tS : S2.xb0, rx1 = S2.jRS === "zwischen" ? S2.xb1 - S2.tS : S2.xb1;
-    v3box(F, rx0, S2.y1 - S2.tR, z0, rx1, S2.y1, z0 + S2.rH, V3C.rueck, "platte");
+    { const D = lyOf(p, g, "rMat"); if (D) v3stack(F, D, [rx0, 0, z0, rx1, 0, z0 + S2.rH], 1, S2.y1 - S2.tR, 1, LY3, "platte"); else v3box(F, rx0, S2.y1 - S2.tR, z0, rx1, S2.y1, z0 + S2.rH, V3C.rueck, "platte"); }
   } else if (p.typ === "podest") {
     const v = p.v, G = podGeo(p, g), U = podUK(p, g), L = g("L"), B = g("B"), ft = G.ft;
     const sAt = (x, y) => G.axis === "L" ? x : y;
@@ -3354,7 +3663,8 @@ function v3model(p, g) {
     const slab = (xa, xb, ya, yb, bot, tp, col, k) => { if (xb - xa < .5 || yb - ya < .5) return;
       const c = [[xa, ya], [xb, ya], [xb, yb], [xa, yb]]; v3hexa(F, [...c.map(([x, y]) => [x, y, bot(x, y)]), ...c.map(([x, y]) => [x, y, Math.max(bot(x, y) + .5, tp(x, y))])], col, k); };
     // Deckplatte
-    slab(0, L, 0, B, (x, y) => top(x, y) - G.dv, top, V3C.platte, "platte");
+    { const D = deckLayers(p, g, "dMat", "dLagen"), cs = 1 / (Math.cos(G.ang) || 1); let c = 0;
+      for (const x of D.list) { const c0 = c, c1 = c + x.t * cs; c = c1; slab(0, L, 0, B, (xx, y) => top(xx, y) - G.dv + c0, (xx, y) => top(xx, y) - G.dv + c1, D.n > 1 ? LY3[(x.nr - 1) % 3] : V3C.platte, "platte"); } }
     // Füße
     for (const f of podFeet(p, U.gu)) v3box(F, f.x0 + U.x0, f.y0 + U.y0, 0, f.x1 + U.x0, f.y1 + U.y0, ft, "#64748B", "fuss");
     const flat = () => ft;
@@ -3372,8 +3682,11 @@ function v3model(p, g) {
       for (const st of podStiele(p, U.gu, U.GU)) { const x = U.x0 + st.x, y = st.side === "v" ? U.y0 + W : U.y1 - W - PL.sd; v3box(F, x, y, z0, x + PL.sw, y + PL.sd, z0 + st.len, V3C.spant, "latte"); }
     } else if (p.bauart === "platte") {
       const t = plateT(p, g, "sMat") || 19, nL = Math.max(2, g("nL")), nQ = Math.max(2, g("nQ"));
-      for (let i = 0; i < nL; i++) { const c = U.y0 + t / 2 + i * (U.Bu - t) / (nL - 1); slab(U.x0, U.x1, c - t / 2, c + t / 2, flat, uk, V3C.spant, "spant"); }
-      for (let j = 0; j < nQ; j++) { const c = U.x0 + t / 2 + j * (U.Lu - t) / (nQ - 1); slab(c - t / 2, c + t / 2, U.y0 + t, U.y1 - t, flat, uk, V3C.spant, "spant"); }
+      const SD = lyOf(p, g, "sMat"), SL = SD ? SD.list : [{ nr: 1, t }];
+      const sp = (axis, c, a0, a1) => { let pos = c - t / 2; for (const x of SL) { const lo = pos, hi = pos + x.t; pos = hi; const col = SD ? LY3W[(x.nr - 1) % 3] : V3C.spant;
+        if (axis === "y") slab(a0, a1, lo, hi, flat, uk, col, "spant"); else slab(lo, hi, a0, a1, flat, uk, col, "spant"); } };
+      for (let i = 0; i < nL; i++) sp("y", U.y0 + t / 2 + i * (U.Bu - t) / (nL - 1), U.x0, U.x1);
+      for (let j = 0; j < nQ; j++) sp("x", U.x0 + t / 2 + j * (U.Lu - t) / (nQ - 1), U.y0 + t, U.y1 - t);
     } else {      // Metallzarge
       const z = 40;
       slab(U.x0, U.x1, U.y0, U.y0 + z, (x, y) => uk(x, y) - z, uk, "#94A3B8", "metall"); slab(U.x0, U.x1, U.y1 - z, U.y1, (x, y) => uk(x, y) - z, uk, "#94A3B8", "metall");
@@ -3381,11 +3694,14 @@ function v3model(p, g) {
     }
     // Blenden (unter der Deckplatte, außen an der Unterkonstruktion)
     if (v.blMat && p.bauart !== "zarge") {
-      const S2 = blSides(p), bt = U.bt || 12, z0 = () => 0;
-      if (S2.re) slab(U.bx0, U.bx1, U.by0, U.by0 + bt, z0, uk, V3C.rueck, "platte");
-      if (S2.li) slab(U.bx0, U.bx1, U.by1 - bt, U.by1, z0, uk, V3C.rueck, "platte");
-      if (S2.vo) slab(U.bx0, U.bx0 + bt, U.y0, U.y1, z0, uk, V3C.rueck, "platte");
-      if (S2.hi) slab(U.bx1 - bt, U.bx1, U.y0, U.y1, z0, uk, V3C.rueck, "platte");
+      const S2 = blSides(p), bt = U.bt || 12, z0 = () => 0, BL = lyOf(p, g, "blMat"), LL = BL ? BL.list : [{ nr: 1, t: bt }];
+      // je Lage von innen (an der UK) nach außen
+      const bl = (axis, inner, dir, a0, a1) => { let pos = inner; for (const x of LL) { const e = pos + dir * x.t, lo = Math.min(pos, e), hi = Math.max(pos, e); pos = e; const c = BL ? LY3[(x.nr - 1) % 3] : V3C.rueck;
+        if (axis === "y") slab(a0, a1, lo, hi, z0, uk, c, "platte"); else slab(lo, hi, a0, a1, z0, uk, c, "platte"); } };
+      if (S2.re) bl("y", U.by0 + bt, -1, U.bx0, U.bx1);
+      if (S2.li) bl("y", U.by1 - bt, 1, U.bx0, U.bx1);
+      if (S2.vo) bl("x", U.bx0 + bt, -1, U.y0, U.y1);
+      if (S2.hi) bl("x", U.bx1 - bt, 1, U.y0, U.y1);
     }
   } else if (p.typ === "keil") {
     const K = keilGeo(p, g), v = p.v, map = (u, vv, w) => [u, w, vv];
@@ -3397,8 +3713,15 @@ function v3model(p, g) {
       const t = plateT(p, g, "sMat") || 19, n = Math.max(2, g("sN"));
       for (let i = 0; i < n; i++) { const c = K.rsL + t / 2 + i * (K.Bi - t) / (n - 1); v3extrude(F, sp, c - t / 2, c + t / 2, map, V3C.spant, "spant"); }
       if (K.hkD) v3box(F, K.Le, K.rsL, K.H - K.dt - K.hkH, K.Le + K.hkD, K.B - K.rsR, K.H - K.dt, "#0D9488", "latte");
+      const DK = deckLayers(p, g, "pMat", "kLagen");
+      if (DK.n > 1) { let c = 0;      // je Lage ein Streifen parallel zur Oberkante (von oben nach unten)
+        for (const x of DK.list.slice().reverse()) { const a = c, b = c + x.t; c = b;
+          const poly = [[0, Math.max(0, K.hv - a / cos)], [K.sl, K.H - a / cos], [K.L, K.H - a], [K.L, K.H - b], [K.sl, K.H - b / cos], [0, Math.max(0, K.hv - b / cos)]];
+          const pp = poly.filter((q, i, arr) => Math.hypot(q[0] - arr[(i + arr.length - 1) % arr.length][0], q[1] - arr[(i + arr.length - 1) % arr.length][1]) > .1);
+          if (pp.length >= 3) v3extrude(F, pp, 0, K.B, map, LY3[(x.nr - 1) % 3], "platte"); }
+      } else {
       const deck = [[0, K.hv], [0, Math.max(0, K.hv - dv)], [x0, und(x0)], [K.sl, K.H - dv], [K.L, K.H - K.dt], [K.L, K.H], [K.sl, K.H]];
-      v3extrude(F, deck, 0, K.B, map, V3C.platte, "platte");
+      v3extrude(F, deck, 0, K.B, map, V3C.platte, "platte"); }
     } else {
       const xs = y => K.rise ? Math.min(K.sl, Math.max(0, (y - K.hv) / K.rise * K.sl)) : 0;
       for (const ly of K.layers) {
@@ -3409,19 +3732,23 @@ function v3model(p, g) {
     }
   } else if (p.typ === "treppe") {
     const md = treppeModel(p, g), v = p.v, B = g("B"), map = (u, vv, w) => [w, u, vv];
-    for (const t of md.treads) v3box(F, 0, t.x0, t.y0, B, t.x1, t.y1, V3C.platte, "platte");
-    for (const r of md.risers) v3box(F, 0, r.x0, r.y0, B, r.x1, r.y1, V3C.rueck, "platte");
+    const TD = lyOf(p, g, "tMat"), SD = lyOf(p, g, "sMat");
+    for (const t of md.treads) TD ? v3stack(F, TD, [0, t.x0, 0, B, t.x1, 0], 2, t.y1 - TD.total, 1, LY3, "platte") : v3box(F, 0, t.x0, t.y0, B, t.x1, t.y1, V3C.platte, "platte");
+    for (const r of md.risers) SD ? v3stack(F, SD, [0, 0, r.y0, B, 0, r.y1], 1, r.x1, -1, LY3, "platte") : v3box(F, 0, r.x0, r.y0, B, r.x1, r.y1, V3C.rueck, "platte");
     for (const c of md.corners) v3box(F, md.rsL, c.x0, c.y0, B - md.rsR, c.x1, c.y1, V3C.latte, "latte");
     if (md.foot) v3box(F, md.rsL, md.foot.x0, md.foot.y0, B - md.rsR, md.foot.x1, md.foot.y1, V3C.latte, "latte");
     if (p.bauart === "holz") {
       const holeP = h => h.poly ? h.poly : h.kreis ? v3circle(h.cx, h.cy, h.r, 28) : [[h.x0, h.y0], [h.x1, h.y0], [h.x1, h.y1], [h.x0, h.y1]];
+      const WD = lyOf(p, g, "wMat");
       for (const x of md.wx) {
-        v3extrude(F, md.wPoly, x, x + md.wt, map, V3C.spant, "spant");
+        if (WD) { let w = x; for (const l of WD.list) { v3extrude(F, md.wPoly, w, w + l.t, map, LY3W[(l.nr - 1) % 3], "spant"); w += l.t; } }
+        else v3extrude(F, md.wPoly, x, x + md.wt, map, V3C.spant, "spant");
         for (const h of md.holes) { const P = holeP(h);
           F.push({ p: P.map(([u, vv]) => [x - .6, u, vv]), n: [-1, 0, 0], c: V3C.loch, k: "loch" });
           F.push({ p: P.map(([u, vv]) => [x + md.wt + .6, u, vv]), n: [1, 0, 0], c: V3C.loch, k: "loch" }); }
       }
-      if (md.rw) v3box(F, md.rsL, md.XE, 0, B - md.rsR, md.XE + md.rw, md.rH, v.rTyp === "platte" ? V3C.rueck : V3C.latte, "platte");
+      const RD = v.rTyp === "platte" ? lyOf(p, g, "rMatP") : null;
+      if (md.rw) RD ? v3stack(F, RD, [md.rsL, 0, 0, B - md.rsR, 0, md.rH], 1, md.XE, 1, LY3, "platte") : v3box(F, md.rsL, md.XE, 0, B - md.rsR, md.XE + md.rw, md.rH, v.rTyp === "platte" ? V3C.rueck : V3C.latte, "platte");
     } else {
       const prof = [...md.prof, [md.XE, Math.max(0, md.H - md.tt - 1.3 * md.s)]];
       v3extrude(F, prof, md.rsL, md.rsL + 40, map, "#94A3B8", "metall"); v3extrude(F, prof, B - md.rsR - 40, B - md.rsR, map, "#94A3B8", "metall");
@@ -3430,16 +3757,30 @@ function v3model(p, g) {
     const md = wandModel(p, g), v = p.v, LY = wandLayers(p, g); let y = 0;
     for (const l of LY) { l.y0 = y; l.y1 = y + l.d; y += l.d; }
     const core = LY.find(l => l.k === "rahmen" || l.k === "spant"), lat = LY.filter(l => l.k === "latte"), pls = LY.filter(l => l.k === "platte");
-    const holes = md.Os.map(O => [O.x0, O.x1, O.y0, O.y1]);
+    const holes = md.Os.filter(O => !O.kreis).map(O => [O.x0, O.x1, O.y0, O.y1]);
+    const circs = md.Os.filter(O => O.kreis).map(O => ({ cx: (O.x0 + O.x1) / 2, cy: O.y0 + (O.x1 - O.x0) / 2, r: kreisRi(p, O) }));
+    const disc = (c, y, n) => F.push({ p: v3circle(c.cx, c.cy, c.r, 48).map(([x, z]) => [x, y, z]), n: [0, n, 0], c: V3C.loch, k: "loch" });
     const minus = (r, H) => { let out = [r]; for (const [a, b, c, d] of H) { const nx = []; for (const q of out) {
       if (q[1] <= a || q[0] >= b || q[3] <= c || q[2] >= d) { nx.push(q); continue; }
       if (q[0] < a) nx.push([q[0], a, q[2], q[3]]); if (q[1] > b) nx.push([b, q[1], q[2], q[3]]);
       if (q[2] < c) nx.push([Math.max(q[0], a), Math.min(q[1], b), q[2], c]); if (q[3] > d) nx.push([Math.max(q[0], a), Math.min(q[1], b), d, q[3]]); } out = nx; } return out; };
-    const plate = (rects, l, col) => { for (const r of rects) for (const q of minus([r.x0 + .8, r.x1 - .8, r.y0 + .8, r.y1 - .8], holes)) v3box(F, q[0], l.y0, q[2], q[1], l.y1, q[3], col, "platte"); };
+    // Beplankung je Lage: vorne von innen (Rahmen) nach außen (vorne), hinten von innen nach hinten
+    const plate = (rects, l, col, D, outFront) => { for (const r of rects) for (const q of minus([r.x0 + .8, r.x1 - .8, r.y0 + .8, r.y1 - .8], holes)) {
+      if (D) v3stack(F, D, [q[0], 0, q[2], q[1], 0, q[3]], 1, outFront ? l.y1 : l.y0, outFront ? -1 : 1, LY3, "platte");
+      else v3box(F, q[0], l.y0, q[2], q[1], l.y1, q[3], col, "platte"); } };
     const front = md.sides.find(s => !s.back), back = v.bSides ? (v.bSame !== false ? front : md.sides.find(s => s.back)) : null;
-    if (front && pls[0] && !pls[0].n.includes("hinten")) plate(front.rects, pls[0], V3C.platte);
-    const pB = pls.find(l => l.n.includes("hinten")); if (back && pB) plate(back.rects, pB, V3C.rueck);
+    if (front && pls[0] && !pls[0].n.includes("hinten")) { plate(front.rects, pls[0], V3C.platte, lyOf(p, g, "bMat"), true); for (const c of circs) { disc(c, pls[0].y0 - .6, -1); disc(c, pls[0].y1 + .6, 1); } }
+    const pB = pls.find(l => l.n.includes("hinten")); if (back && pB) { plate(back.rects, pB, V3C.rueck, v.bSame !== false ? lyOf(p, g, "bMat") : lyOf(p, g, "bMat2"), false); for (const c of circs) { disc(c, pB.y0 - .6, -1); disc(c, pB.y1 + .6, 1); } }
+    for (const m of md.M.filter(m => m.round)) {          // Fensterspante: vorne bündig mit dem Rahmen
+      const R2 = m.round, d0 = core ? core.y0 : 0, d1 = d0 + m.dep;
+      if (R2.ring) v3extrude(F, v3circle(R2.cx, R2.cy, R2.ro, 48), d0, d1, (u, vv, w) => [u, w, vv], V3C.spant, "spant");
+      else v3box(F, m.x0, d0, m.y0, m.x1, d1, m.y1, V3C.spant, "spant");
+      const hole = v3circle(R2.cx, R2.cy, R2.ri, 48);
+      F.push({ p: hole.map(([x, z]) => [x, d0 - .6, z]), n: [0, -1, 0], c: V3C.loch, k: "loch" });
+      F.push({ p: hole.map(([x, z]) => [x, d1 + .6, z]), n: [0, 1, 0], c: V3C.loch, k: "loch" });
+    }
     for (const m of md.M) {
+      if (m.round) continue;
       let l = core, d0 = core ? core.y0 : 0, d1 = core ? core.y1 : 10, col = V3C.latte;
       if (md.R) d1 = d0 + Math.min(core.d, m.dep || core.d);
       else if (m.kind === "panel") col = V3C.spant;
@@ -3586,6 +3927,162 @@ function v3static(p, r) {
     return `<h4>ISO-Ansicht</h4><img class="v3img" src="${url}" alt="ISO-Ansicht">`; } catch { return ""; }
 }
 
+/* ===================================================================== Export in die Kalkulationstabelle (Excel-Vorlage, Reiter „Tischlerei“) */
+// ZIP lesen: Einträge mit Rohdaten (komprimiert) aus dem Zentralverzeichnis
+function zipRead(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder();
+  let e = buf.byteLength - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error("keine Excel-Datei (.xlsx)");
+  const n = dv.getUint16(e + 10, true); let o = dv.getUint32(e + 16, true); const list = [];
+  for (let i = 0; i < n; i++) {
+    const nl = dv.getUint16(o + 28, true), xl = dv.getUint16(o + 30, true), cl = dv.getUint16(o + 32, true), lo = dv.getUint32(o + 42, true);
+    const name = dec.decode(u8.subarray(o + 46, o + 46 + nl)), meth = dv.getUint16(o + 10, true), cs = dv.getUint32(o + 20, true);
+    const ds = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+    list.push({ name, meth, crc: dv.getUint32(o + 16, true), cs, us: dv.getUint32(o + 24, true), time: dv.getUint16(o + 12, true), date: dv.getUint16(o + 14, true),
+      cdir: u8.slice(o, o + 46 + nl + xl + cl), data: u8.slice(ds, ds + cs) });
+    o += 46 + nl + xl + cl;
+  }
+  return list;
+}
+async function zipText(ent) {
+  if (ent.meth === 0) return new TextDecoder().decode(ent.data);
+  return new TextDecoder().decode(await new Response(new Blob([ent.data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+}
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = u8 => { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+// Eintrag ersetzen (Text → deflate)
+async function zipSet(ent, text) {
+  const raw = new TextEncoder().encode(text);
+  const comp = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
+  Object.assign(ent, { meth: 8, crc: crc32(raw), cs: comp.length, us: raw.length, data: comp, changed: true });
+}
+// ZIP neu schreiben: Lokale Kopfzeilen neu, Zentralverzeichnis kopiert mit angepassten Werten
+function zipWrite(list) {
+  const parts = [], cds = []; let off = 0; const enc = new TextEncoder();
+  for (const e of list) {
+    const nm = enc.encode(e.name), lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800 & new DataView(e.cdir.buffer).getUint16(8, true), true);
+    lh.setUint16(8, e.meth, true); lh.setUint16(10, e.time, true); lh.setUint16(12, e.date, true);
+    lh.setUint32(14, e.crc, true); lh.setUint32(18, e.cs, true); lh.setUint32(22, e.us, true); lh.setUint16(26, nm.length, true); lh.setUint16(28, 0, true);
+    const cd = e.cdir.slice(), cv = new DataView(cd.buffer);
+    cv.setUint16(8, cv.getUint16(8, true) & ~8, true); cv.setUint16(10, e.meth, true); cv.setUint32(16, e.crc, true); cv.setUint32(20, e.cs, true); cv.setUint32(24, e.us, true); cv.setUint32(42, off, true);
+    parts.push(new Uint8Array(lh.buffer), nm, e.data); cds.push(cd);
+    off += 30 + nm.length + e.data.length;
+  }
+  const cdLen = cds.reduce((s, c) => s + c.length, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, list.length, true); end.setUint16(10, list.length, true); end.setUint32(12, cdLen, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...cds, new Uint8Array(end.buffer)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+// Tabellenblatt: Zellen lesen / schreiben (Stil der Zelle bleibt erhalten)
+const XNS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const colNum = ref => [...ref.replace(/\d+/g, "")].reduce((s, ch) => s * 26 + ch.charCodeAt(0) - 64, 0);
+function xRow(doc, r) {
+  const sd = doc.getElementsByTagNameNS(XNS, "sheetData")[0];
+  for (const row of sd.getElementsByTagNameNS(XNS, "row")) { const n = +row.getAttribute("r"); if (n === r) return row; if (n > r) { const nr = doc.createElementNS(XNS, "row"); nr.setAttribute("r", r); sd.insertBefore(nr, row); return nr; } }
+  const nr = doc.createElementNS(XNS, "row"); nr.setAttribute("r", r); sd.appendChild(nr); return nr;
+}
+function xCell(doc, ref) {
+  const row = xRow(doc, +ref.replace(/\D+/g, "")), cn = colNum(ref);
+  for (const c of row.getElementsByTagNameNS(XNS, "c")) { const k = colNum(c.getAttribute("r")); if (k === cn) return c; if (k > cn) { const nc = doc.createElementNS(XNS, "c"); nc.setAttribute("r", ref); row.insertBefore(nc, c); return nc; } }
+  const nc = doc.createElementNS(XNS, "c"); nc.setAttribute("r", ref); row.appendChild(nc); return nc;
+}
+function xSet(doc, ref, val) {
+  const c = xCell(doc, ref);
+  while (c.firstChild) c.removeChild(c.firstChild);
+  c.removeAttribute("t");
+  if (val === null || val === undefined || val === "") return;
+  if (typeof val === "number") { const v = doc.createElementNS(XNS, "v"); v.textContent = String(Math.round(val * 10000) / 10000); c.appendChild(v); }
+  else { c.setAttribute("t", "inlineStr"); const is = doc.createElementNS(XNS, "is"), t = doc.createElementNS(XNS, "t"); t.textContent = String(val); is.appendChild(t); c.appendChild(is); }
+}
+function xGet(doc, ref, sst) {
+  const row = [...doc.getElementsByTagNameNS(XNS, "row")].find(r => +r.getAttribute("r") === +ref.replace(/\D+/g, "")); if (!row) return { v: "" };
+  const c = [...row.getElementsByTagNameNS(XNS, "c")].find(c => c.getAttribute("r") === ref); if (!c) return { v: "" };
+  const t = c.getAttribute("t"), f = c.getElementsByTagNameNS(XNS, "f")[0]?.textContent || "", v = c.getElementsByTagNameNS(XNS, "v")[0]?.textContent ?? "";
+  return { f, v: t === "s" ? sst[+v] ?? "" : t === "inlineStr" ? [...c.getElementsByTagNameNS(XNS, "t")].map(x => x.textContent).join("") : v };
+}
+async function xlsxOpen(buf) {
+  const list = zipRead(buf), by = n => list.find(e => e.name === n);
+  const X = s => new DOMParser().parseFromString(s, "application/xml");
+  const wb = X(await zipText(by("xl/workbook.xml"))), rels = X(await zipText(by("xl/_rels/workbook.xml.rels")));
+  const ssE = by("xl/sharedStrings.xml"), sst = ssE ? [...X(await zipText(ssE)).getElementsByTagNameNS(XNS, "si")].map(si => [...si.getElementsByTagNameNS(XNS, "t")].map(t => t.textContent).join("")) : [];
+  const sheetPath = name => {
+    const sh = [...wb.getElementsByTagNameNS(XNS, "sheet")].find(s => s.getAttribute("name") === name); if (!sh) return null;
+    const rid = sh.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id") || sh.getAttribute("r:id");
+    const rel = [...rels.getElementsByTagName("Relationship")].find(r => r.getAttribute("Id") === rid); if (!rel) return null;
+    const tg = rel.getAttribute("Target"); return tg.startsWith("/") ? tg.slice(1) : "xl/" + tg.replace(/^\.\//, "");
+  };
+  return { list, by, X, wb, sst, sheetPath };
+}
+// Positionen im Deckblatt und Blöcke im Reiter „Tischlerei“ (Bezug: A-Zelle des Blocks = Deckblatt!A…)
+async function kalkTabInfo(buf) {
+  const W = await xlsxOpen(buf), dP = W.sheetPath("Deckblatt"), tP = W.sheetPath("Tischlerei");
+  if (!dP || !tP) throw new Error("Reiter „Deckblatt“ oder „Tischlerei“ nicht gefunden");
+  const dDoc = W.X(await zipText(W.by(dP))), tDoc = W.X(await zipText(W.by(tP)));
+  const blocks = {};      // Deckblatt-Zeile → erste Datenzeile im Reiter Tischlerei
+  for (const c of tDoc.getElementsByTagNameNS(XNS, "c")) { const ref = c.getAttribute("r"); if (!/^A\d+$/.test(ref)) continue;
+    const f = c.getElementsByTagNameNS(XNS, "f")[0]?.textContent || ""; const m = /^Deckblatt!\$?A\$?(\d+)$/.exec(f.replace(/^=/, "")); if (m) blocks[+m[1]] = +ref.slice(1); }
+  const pos = [];
+  for (const dr of Object.keys(blocks).map(Number).sort((a, b) => a - b)) {
+    const nr = String(xGet(dDoc, "A" + dr, W.sst).v).trim(), bez = String(xGet(dDoc, "C" + dr, W.sst).v).trim(), bes = String(xGet(dDoc, "D" + dr, W.sst).v).trim();
+    if (nr) pos.push({ dr, row: blocks[dr], nr, bez, bes });
+  }
+  return { W, tP, tDoc, pos };
+}
+// Zeilen für eine Position: Tätigkeiten links (D/E), Material rechts (F–I) – in denselben 11 Zeilen
+const KT_STEP = { cncv: "CNC Vorbereitung", cncf: "CNC Fräsen", herst: "Herstellung", mont: "Montage", drech: "Drechseln" };
+function kalkTabRows(p, r) {
+  const t = STEPS.filter(s => r.hours[s.k] > 0.0001).map(s => [KT_STEP[s.k] || s.n, Math.round(r.hours[s.k] * 100) / 100]);
+  const pm = posMaterials(r), m = [];
+  for (const e of pm.bars) m.push([matName(e.m), "m", e.mengeZ, e.mengeZ ? e.cost / e.mengeZ : 0]);
+  for (const e of pm.plates) m.push([matName(e.m), "m²", e.mengeZ, e.mengeZ ? e.cost / e.mengeZ : 0]);
+  for (const x of (p.extra || []).filter(exUsed)) m.push([exName(x), /^(stk|stück|st)\.?$/i.test(String(x.einheit || "").trim()) ? "Stk." : exUnit(x), num(x.menge) || 0, exPrice(x)]);
+  if (r.klein) m.push(["Kleinmaterial (Pauschale)", "Stk.", 1, r.klein]);
+  if (r.auf) m.push(["Materialaufschlag", "Stk.", 1, r.auf]);
+  return { t, m: m.map(([a, b, c, d]) => [a, b, Math.round(c * 1000) / 1000, Math.round(d * 100) / 100]) };
+}
+// XML zurückschreiben – mit genau einer XML-Kopfzeile
+const xSer = doc => { const s = new XMLSerializer().serializeToString(doc); return s.startsWith("<?xml") ? s : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + s; };
+async function kalkTabExport() {
+  const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".xlsx"; inp.hidden = true; document.body.appendChild(inp);
+  const file = await new Promise(res => { inp.onchange = () => res(inp.files[0]); inp.click(); });
+  inp.remove(); if (!file) return;
+  let I; try { I = await kalkTabInfo(await file.arrayBuffer()); } catch (e) { toast("Vorlage konnte nicht gelesen werden: " + e.message); return; }
+  if (!I.pos.length) { toast("Im Deckblatt sind keine Positionen (Pos.-Nr.) eingetragen."); return; }
+  const R = calcAll(), opts = sel => `<option value="">– nicht übertragen –</option>` + I.pos.map(q => `<option value="${q.dr}"${q.dr === sel ? " selected" : ""}>Pos. ${esc(q.nr)} – ${esc(q.bez || "(ohne Bezeichnung)")}${q.bes ? " · " + esc(q.bes) : ""}</option>`).join("");
+  const def = x => (I.pos.find(q => q.nr === String(x.nr)) || {}).dr;
+  const body = `<h2>Kalkulationstabelle füllen</h2>
+    <p class="hint" style="margin:0 0 8px">Vorlage <b>${esc(file.name)}</b> · ${I.pos.length} Positionen im Deckblatt. Je Position werden im Reiter „Tischlerei“ Tätigkeit + Zeit sowie Material, Einheit, Menge (mit Verschnitt-Zuschlag) und EP eingetragen; vorhandene Einträge in diesen Spalten werden überschrieben, Formeln bleiben.</p>
+    <div class="tblwrap" style="max-height:340px;overflow:auto"><table><tr><th>Position der Kalkulation</th><th>→ Pos. im Deckblatt</th></tr>
+    ${R.pos.map(x => `<tr><td>${x.nr}. ${esc(x.p.name || posTitle(x.p))}</td><td><select data-ktp="${x.p.id}" style="min-width:220px">${opts(def(x))}</select></td></tr>`).join("")}</table></div>`;
+  const ok = await dialog(body, [["Abbrechen", false], ["Excel erzeugen", true, true]]);
+  if (!ok) return;
+  const map = {}; for (const s of $$("[data-ktp]")) if (s.value) map[s.dataset.ktp] = +s.value;
+  const D = I.tDoc, warn = []; let n = 0;
+  for (const x of R.pos) {
+    const dr = map[x.p.id]; if (!dr) continue;
+    const q = I.pos.find(y => y.dr === dr), r0 = q.row, rows = kalkTabRows(x.p, x.r);
+    for (let i = 0; i < 11; i++) for (const c of "DEFGHI") xSet(D, c + (r0 + i), "");
+    rows.t.slice(0, 11).forEach(([a, b], i) => { xSet(D, "D" + (r0 + i), a); xSet(D, "E" + (r0 + i), b); });
+    rows.m.slice(0, 11).forEach(([a, b, c, d], i) => { xSet(D, "F" + (r0 + i), a); xSet(D, "G" + (r0 + i), b); xSet(D, "H" + (r0 + i), c); xSet(D, "I" + (r0 + i), d); });
+    if (rows.m.length > 11) warn.push(`Pos. ${q.nr}: ${rows.m.length - 11} Materialzeilen passen nicht mehr in den Block (max. 11)`);
+    n++;
+  }
+  if (!n) { toast("Keine Position zugeordnet – nichts übertragen."); return; }
+  await zipSet(I.W.by(I.tP), xSer(D));
+  // Excel soll beim Öffnen neu rechnen (Kosten = Menge × EP, Summen)
+  const wbE = I.W.by("xl/workbook.xml"), wbD = I.W.X(await zipText(wbE));
+  let cp = wbD.getElementsByTagNameNS(XNS, "calcPr")[0]; if (!cp) { cp = wbD.createElementNS(XNS, "calcPr"); wbD.documentElement.appendChild(cp); }
+  cp.setAttribute("fullCalcOnLoad", "1"); await zipSet(wbE, xSer(wbD));
+  const blob = zipWrite(I.W.list), name = file.name.replace(/\.xlsx$/i, "") + ` – Tischlerei ${new Date().toISOString().slice(0, 10)}.xlsx`;
+  if (window.showSaveFilePicker) {
+    try { const hd = await window.showSaveFilePicker({ suggestedName: name, startIn: "documents", types: [{ description: "Excel", accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] } }] });
+      const w = await hd.createWritable(); await w.write(blob); await w.close(); toast(`${n} Positionen übertragen – gespeichert als „${hd.name}“.${warn.length ? " " + warn.join("; ") : ""}`); return; }
+    catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  toast(`${n} Positionen in den Reiter „Tischlerei“ übertragen.${warn.length ? " " + warn.join("; ") : ""}`);
+}
+
 // Latten-Unterkonstruktion Bodenplatten: längs (entlang L, verteilt über B), quer (zwischen den Längslatten, verteilt über L)
 function flUK(p, g) {
   const L = g("L"), B = g("B"), LD = latDims(matById(p.v.uMat), p.v.uLage), lw = LD.view, ld = LD.depth;   // lw = Breite in der Draufsicht, ld = Höhe
@@ -3679,6 +4176,7 @@ function keilDraw(p, g) {
     if (K.rsH) k.chainH([K.Le + K.hkD, K.L], -k.fs * .7, true);
     const deck = [[0, K.hv], [K.sl, K.H], [K.L, K.H], [K.L, K.H - K.dt], [K.sl, K.H - dv], [x0, und(x0)], [0, Math.max(0, K.hv - dv)]];
     k.poly(deck, PL.fill, PL.edge, `fill-opacity=".45"`);
+    { const D = deckLayers(p, g, "pMat", "kLagen"); if (D.n > 1) lyLines(k, D, 0, K.L, K.yTop, (c, s) => s >= K.sl ? c : c / cos); }
   } else {
     for (const ly of K.layers) k.rect(ly.x0, ly.y0, K.L, ly.y1, "rgba(249,115,22,.35)", PL.edge);
     k.poly(prof, "none", "currentColor", `stroke-dasharray="${k.f0(k.fs / 3)} ${k.f0(k.fs / 4)}"`);
@@ -3729,6 +4227,21 @@ function calcPos(p) {
   const T = TYPES[p.typ], g = getter(p), o = collector();
   o.layerOf = layerMap(p, g);
   try { T.calc(p, g, o); } catch (e) { o.note("Rechenfehler: " + e.message); }
+  // Zeit „Sonstiges Material je Stück“: freie Artikel in Stück = Menge, sonst 1 je Zeile; mit Material = Anzahl Zuschnittteile (unten)
+  for (const x of p.extra || []) if (!matById(x.mat) && exUsed(x)) o.qty("sonst", /^(stk|stück|st|pcs|x)?\.?$/i.test(String(x.einheit || "").trim()) ? Math.max(0, num(x.menge) || 0) : 1);
+  const nSonst0 = o.parts.length;
+  // Sonstiges Material mit gewähltem Material → als Zuschnittteile (Materialliste, Verschnitt, Verschnittoptimierung)
+  for (const x of p.extra || []) {
+    const m = matById(x.mat), q = num(x.menge) || 0; if (!m || !(q > 0)) continue;
+    const nm = "Sonstiges: " + exName(x);
+    if (m.art === "Stange") { const SL = num(m.length) || 6000;
+      if (x.einheit === "Stk") o.bar(nm, m.id, SL, Math.ceil(q - 1e-9));
+      else { const mm = Math.round(q * 1000), full = Math.floor(mm / SL), rest = mm - full * SL; if (full) o.bar(nm, m.id, SL, full); if (rest > 1) o.bar(nm, m.id, rest, 1); } }
+    else { const PL = num(m.length) || 2500, PW = num(m.width) || 1250;
+      if (x.einheit === "Stk") o.panel(nm, m.id, PL, PW, Math.ceil(q - 1e-9), true, { noLayer: true });
+      else o.panel(nm, m.id, Math.max(1, Math.round(q * 1e6 / PW)), PW, 1, true, { noLayer: true }); }
+  }
+  o.qty("sonst", o.parts.slice(nSonst0).reduce((s, x) => s + x.qty, 0));
   const menge = Math.max(0, num(p.menge) ?? 1), er = num(p.erschw) ?? 1;
   const basis = basisBy(p, g, vinfo(varKey(p)).u) || 0, F = S.factors[varKey(p)] || {};
   // Zusatzfunktionen: Menge (je Stück, ohne Multiplikator) × Minuten je Einheit → Stunden im gewählten Arbeitsschritt
@@ -3764,7 +4277,7 @@ function calcPos(p) {
     mat += x.cost;
   }
   const klein = (p.klein && S.settings.kleinOn) ? (num(F.klein) || 0) * basis * menge : 0;
-  const extra = (p.extra || []).reduce((s, x) => s + (num(x.menge) || 0) * (num(x.preis) || 0), 0);
+  const extra = (p.extra || []).filter(x => !matById(x.mat)).reduce((s, x) => s + (num(x.menge) || 0) * exPrice(x), 0);
   const auf = (num(S.settings.matAufschlag) || 0) * (mat + klein + extra);
   return { g, xlist, parts, notes: o.notes, dims: o.dims, model: o.model, basis, basisTot: basis * menge, menge, hours, hSum, lohn, mat, klein, extra, auf, total: mat + klein + extra + auf + lohn };
 }
@@ -3829,6 +4342,10 @@ function render() {
   if (TAB === "werte") $("#main").innerHTML = viewWerte();
   afterRender();
 }
+// Menü der Kopfleiste (Smartphone): auf/zu, schließt nach Auswahl oder Klick daneben
+$("#btnMenu").onclick = e => { e.stopPropagation(); const o = $("#actions").classList.toggle("open"); $("#btnMenu").setAttribute("aria-expanded", String(o)); };
+$("#actions").addEventListener("click", () => { $("#actions").classList.remove("open"); $("#btnMenu").setAttribute("aria-expanded", "false"); });
+document.addEventListener("click", e => { if (!e.target.closest("#actions") && !e.target.closest("#btnMenu")) { $("#actions").classList.remove("open"); $("#btnMenu").setAttribute("aria-expanded", "false"); } });
 $$("nav.tabs button").forEach(b => b.onclick = () => { TAB = b.dataset.tab; localStorage.setItem(TAB_KEY, TAB); render(); window.scrollTo(0, 0); });
 
 function kpis(R) {
@@ -3991,12 +4508,17 @@ function partsTable(p) {
     <p class="hint" style="margin:4px 0 0">Minuten je Stück, je m (Länge × Anzahl) oder je m² (Länge × Breite × Anzahl) – die Zeit kommt zum gewählten Arbeitsschritt dazu (× Menge der Position).</p>` : ""}`;
 }
 function extraTable(p) {
-  const rows = (p.extra || []).map((r, i) => `<tr><td><input data-x="${i}:name" value="${esc(r.name)}" placeholder="z. B. Scharniere"></td>
+  const rows = (p.extra || []).map((r, i) => { const m = matById(r.mat), ap = exAutoPrice(r);
+    return `<tr><td><select data-x="${i}:mat" style="min-width:170px">${matOptions("", r.mat, "– frei eingeben –")}</select></td>
+    <td><input data-x="${i}:name" value="${esc(r.name)}" placeholder="${m ? esc(matName(m)) : "z. B. Scharniere"}" style="min-width:150px"></td>
     <td><input data-x="${i}:menge" inputmode="decimal" value="${esc(r.menge)}" style="width:70px"></td>
-    <td><input data-x="${i}:einheit" value="${esc(r.einheit)}" style="width:70px" placeholder="Stk"></td>
-    <td><input data-x="${i}:preis" inputmode="decimal" value="${esc(r.preis)}" style="width:90px" placeholder="€"></td>
-    <td><button class="icon" data-xdel="${i}">✕</button></td></tr>`).join("");
-  return `${rows ? `<div class="tblwrap" style="margin-top:6px"><table><tr><th>Artikel</th><th>Menge</th><th>Einheit</th><th>€/Einheit</th><th></th></tr>${rows}</table></div>` : ""}
+    <td>${m ? `<select data-x="${i}:einheit" style="min-width:110px">${EX_U(m).map(([k, l]) => `<option value="${k}"${(r.einheit === k || (!EX_U(m).some(u => u[0] === r.einheit) && k === EX_U(m)[0][0])) ? " selected" : ""}>${l}</option>`).join("")}</select>`
+      : `<input data-x="${i}:einheit" value="${esc(r.einheit)}" style="width:70px" placeholder="Stk">`}</td>
+    <td>${m ? `<span class="muted" title="Preis aus „Materialien“ – gerechnet über die Zuschnittliste (mit Verschnitt-Zuschlag)">${eur(ap || 0)}</span>` : `<input data-x="${i}:preis" inputmode="decimal" value="${esc(r.preis)}" style="width:90px" placeholder="€">`}</td>
+    <td class="n" data-xsum="${i}">${eur((num(r.menge) || 0) * exPrice(r))}</td>
+    <td><button class="icon" data-xdel="${i}">✕</button></td></tr>`; }).join("");
+  return `${rows ? `<div class="tblwrap" style="margin-top:6px"><table><tr><th>Material (optional)</th><th>Artikel</th><th>Menge</th><th>Einheit</th><th>€/Einheit</th><th class="n">Summe</th><th></th></tr>${rows}</table></div>
+    <p class="hint" style="margin:4px 0 0">Mit Material aus „Materialien“: Bezeichnung, Einheit (lfm / m² / Stück) und Preis werden übernommen; die Menge geht als Teil „Sonstiges: …“ in Zuschnittliste, Materialliste und Verschnittoptimierung (Preis dort mit Verschnitt-Zuschlag). Ohne Material: freier Artikel mit eigenem Preis.</p>` : ""}
     <button class="btn sm" data-xadd style="margin-top:6px">+ Artikel</button>`;
 }
 function posResult(x) {
@@ -4037,6 +4559,7 @@ function refreshPos(id) {
     for (const sel of $$("select[data-dyn]", card)) { const f = FIELDS[x.p.typ][sel.dataset.k]; if (f) sel.innerHTML = selOpts(f, x.p, x.r.g, x.p.v[f.k]); }
     for (const inp of $$("input[data-h]", card)) inp.placeholder = "auto: " + fmt(x.r.hours[inp.dataset.h], 2);
     if (x.p.typ === "frei") (x.p.parts || []).forEach((r, i) => { const c = card.querySelector(`[data-pth="${i}"]`); const t = freiRowTime(r), q = card.querySelector(`[data-ptq="${i}"]`); if (c) c.textContent = `${fmt(t.hh * x.r.menge, 2)} h`; if (q) q.textContent = `${fmtx(t.q, 2)} ${t.u === "st" ? "Stück" : t.u === "m" ? "m" : "m²"}`; });
+    (x.p.extra || []).forEach((e, i) => { const c = card.querySelector(`[data-xsum="${i}"]`); if (c) c.textContent = eur((num(e.menge) || 0) * exPrice(e)); });
     for (const e of x.r.xlist || []) {
       const q = card.querySelector(`[data-xq="${e.k}"]`), t = card.querySelector(`[data-xh="${e.k}"]`);
       if (q) q.textContent = `${fmtx(e.q, 2)} ${e.u}`; if (t) t.textContent = `${fmt(e.hh * x.r.menge, 2)} h`;
@@ -4087,7 +4610,8 @@ function onPosInput(e, isChange) {
   }
   else if (t.dataset.c) { p[t.dataset.c] = val; full = t.type === "checkbox"; }
   else if (t.dataset.h) { p.hours[t.dataset.h] = val; }
-  else if (t.dataset.x) { const [i, f] = t.dataset.x.split(":"); p.extra[+i][f] = val; }
+  else if (t.dataset.x) { const [i, f] = t.dataset.x.split(":"), x = p.extra[+i]; x[f] = val; full = t.tagName === "SELECT";
+    if (f === "mat") { const m = matById(val); x.einheit = m ? EX_U(m)[0][0] : (x.einheit === "m" || x.einheit === "m²" ? "Stk" : x.einheit); } }
   else if (t.dataset.xtp) { const [k, f] = t.dataset.xtp.split(":"); p.xt = p.xt || {}; p.xt[k] = Object.assign({}, p.xt[k], { [f]: val }); if (f === "min" && String(val).trim() === "") delete p.xt[k].min; if (f === "step" && !val) delete p.xt[k].step; full = t.tagName === "SELECT"; }
   else if (t.dataset.xg) { const [i, f] = t.dataset.xg.split(":"); p.xg[+i][f] = val; full = t.tagName === "SELECT"; }
   else if (t.dataset.pt) { const [i, f] = t.dataset.pt.split(":"); p.parts[+i][f] = val; full = t.tagName === "SELECT"; }
@@ -4170,7 +4694,7 @@ function posMaterials(r) {
   return { bars: list.filter(e => e.bar), plates: list.filter(e => !e.bar) };
 }
 function posMatBlock({ p, nr, r }) {
-  const pm = posMaterials(r), ex = (p.extra || []).filter(x => x.name || num(x.preis));
+  const pm = posMaterials(r), ex = (p.extra || []).filter(exUsed);
   const row = (e, u, su) => `<tr><td>${esc(matName(e.m))}</td><td class="n">${fmtx(e.cnt)}</td><td class="n">${fmt(e.menge, 2)} ${u}</td><td class="n">${fmt(e.z * 100, 0)} %</td><td class="n">${fmt(e.mengeZ, 2)} ${u}</td><td class="n">${e.anteil !== null ? "≈ " + fmt(e.anteil, 2) + " " + su : "–"}</td><td class="n">${eur(e.cost)}</td></tr>`;
   const grp = t => `<tr><td colspan="7" style="font-weight:600;color:var(--accent-ink);background:var(--surface-2)">${t}</td></tr>`;
   let rows = "";
@@ -4179,7 +4703,7 @@ function posMatBlock({ p, nr, r }) {
   if (r.klein || ex.length || r.auf) {
     rows += grp("Kleinmaterial &amp; Sonstiges");
     if (r.klein) rows += `<tr><td colspan="6">Kleinmaterial-Pauschale (Schrauben, Leim, Winkel …)</td><td class="n">${eur(r.klein)}</td></tr>`;
-    rows += ex.map(x => `<tr><td>${esc(x.name)}</td><td></td><td class="n">${fmtx(num(x.menge) || 0)} ${esc(x.einheit)}</td><td></td><td class="n">à ${eur(num(x.preis))}</td><td></td><td class="n">${eur((num(x.menge) || 0) * (num(x.preis) || 0))}</td></tr>`).join("");
+    rows += ex.map(x => `<tr><td>${esc(exName(x))}</td><td></td><td class="n">${fmtx(num(x.menge) || 0)} ${esc(exUnit(x))}</td><td></td><td class="n">à ${eur(exPrice(x))}</td><td></td><td class="n">${eur((num(x.menge) || 0) * exPrice(x))}</td></tr>`).join("");
     if (r.auf) rows += `<tr><td colspan="6">Materialaufschlag ${fmtx((num(S.settings.matAufschlag) || 0) * 100, 1)} %</td><td class="n">${eur(r.auf)}</td></tr>`;
   }
   if (!rows) rows = `<tr><td colspan="7" class="muted">kein Material</td></tr>`;
@@ -4193,7 +4717,7 @@ function viewListe(R) {
      <td class="n">${e.m.length ? fmt(num(e.m.length)) : "–"}</td><td class="n"><b>${e.stueck ?? "–"}</b>${e.stPack && e.stPack > (e.stZ || 0) ? ' <span class="tag" title="Aufteilung der Teile braucht mehr Stangen als die Meter-Rechnung">Zuschnitt</span>' : ""}</td><td class="n">${eur(pricePiece(e.m))}</td><td class="n">${eur(e.cost)}</td></tr>`).join("");
   const plRows = R.plates.map(e => `<tr><td>${esc(matName(e.m))}</td><td class="n">${e.m.length ? fmt(num(e.m.length)) + " × " + fmt(num(e.m.width)) : "–"}</td><td class="n">${fmtx(e.cnt)}</td><td class="n">${fmt(e.m2, 2)}</td><td class="n">${fmt(e.z * 100, 0)} %</td><td class="n">${fmt(e.m2Z, 2)}</td>
      <td class="n"><b>${e.stueck ?? "–"}</b></td><td class="n">${eur(pricePiece(e.m))}</td><td class="n">${eur(e.cost)}</td></tr>`).join("");
-  const sonst = R.pos.flatMap(({ p, nr }) => (p.extra || []).filter(x => x.name || num(x.preis)).map(x => `<tr><td>${nr}</td><td>${esc(x.name)}</td><td class="n">${fmtx(num(x.menge) || 0)} ${esc(x.einheit)}</td><td class="n">${eur(num(x.preis))}</td><td class="n">${eur((num(x.menge) || 0) * (num(x.preis) || 0))}</td></tr>`)).join("");
+  const sonst = R.pos.flatMap(({ p, nr }) => (p.extra || []).filter(exUsed).map(x => `<tr><td>${nr}</td><td>${esc(exName(x))}</td><td class="n">${fmtx(num(x.menge) || 0)} ${esc(exUnit(x))}</td><td class="n">${eur(exPrice(x))}</td><td class="n">${eur((num(x.menge) || 0) * exPrice(x))}</td></tr>`)).join("");
   const zeit = R.pos.map(({ p, nr, r }) => `<tr><td>${nr}</td><td>${esc(p.name || posTitle(p))}</td>${STEPS.map(s => `<td class="n">${r.hours[s.k] ? fmt(r.hours[s.k], 1) : ""}</td>`).join("")}<td class="n"><b>${fmt(r.hSum, 1)}</b></td></tr>`).join("");
   const posRows = R.pos.map(({ p, nr, r }) => `<tr><td>${nr}</td><td>${esc(p.name || posTitle(p))}<br><small class="muted">${esc(TYPES[p.typ].dims(p, r.g))}</small></td><td class="n">${fmtx(r.menge)}</td><td class="n">${fmtx(r.basisTot, 2)} ${uPl(vinfo(varKey(p)).u || "")}</td>
      <td class="n">${eur(r.mat + r.klein + r.extra + r.auf)}</td><td class="n">${fmt(r.hSum, 1)} h</td><td class="n">${eur(r.lohn)}</td><td class="n"><b>${eur(r.total)}</b></td></tr>`).join("");
@@ -4292,7 +4816,12 @@ function viewMaterials() {
     <td class="n">${eur(pricePiece(m))}</td>
     <td><button class="icon" data-mdel="${i}" title="löschen">✕</button></td></tr>`;
   };
-  const idx = S.materials.map((m, i) => [m, i]);
+  const SK = { werkstoff: m => m.werkstoff || "", name: m => m.name || "", profil: m => nums(m.profil)[0] ?? 1e9, length: m => num(m.length) ?? 1e9, width: m => num(m.width) ?? 1e9,
+    basis: m => basisEff(m), price: m => num(m.price) ?? 1e9, stueck: m => pricePiece(m) || 1e9, zuschlag: m => zusOf(m), weight: m => num(m.weight) ?? 1e9 };
+  let idx = S.materials.map((m, i) => [m, i]);
+  if (SK[MSORT.k]) { const f = SK[MSORT.k], d = MSORT.d || 1;
+    idx = idx.slice().sort(([a, ia], [b, ib]) => { const x = f(a), y = f(b); const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "de", { numeric: true, sensitivity: "base" });
+      return (c || (nums(a.profil)[0] ?? 0) - (nums(b.profil)[0] ?? 0) || ia - ib) * (c ? d : 1); }); }
   const bars = idx.filter(([m]) => m.art !== "Platte"), plates = idx.filter(([m]) => m.art === "Platte");
   const tbl = (title, list, pl) => `<tr data-fg="mat" class="grp"><td colspan="${pl ? 12 : 11}">${title} (${list.length})</td></tr>
     <tr><th>Art</th><th>Werkstoff</th><th>Bezeichnung</th><th>Profil / Stärke</th><th>Länge mm</th>${pl ? "<th>Breite mm</th>" : ""}<th>Preisbasis</th><th>Preis</th><th>Gewicht</th><th>Zuschlag %</th><th class="n">€/${pl ? "Platte" : "Stange"}</th><th></th></tr>
@@ -4305,6 +4834,9 @@ function viewMaterials() {
       <button class="btn" id="btnMatLocal">Aus Verschnittoptimierung übernehmen (gleiches Gerät)</button>
     </div>
     ${filterBar("mat", [["", "Alle"], ["stange", `Stangenware (${bars.length})`], ["platte", `Plattenware (${plates.length})`]], "Suchen: Bezeichnung, Werkstoff, Profil …")}
+    <div class="filterbar noprint" style="margin-top:-4px"><label class="muted" style="font-size:12.5px" for="mSort">Sortieren nach</label>
+      <select id="mSort" style="width:auto;min-width:190px">${[["", "Eingabe-Reihenfolge"], ["werkstoff", "Werkstoff"], ["name", "Bezeichnung"], ["profil", "Profil / Stärke"], ["length", "Länge"], ["width", "Breite (Platten)"], ["basis", "Preisbasis"], ["price", "Preis"], ["stueck", "€ je Stück / Platte"], ["weight", "Gewicht"], ["zuschlag", "Zuschlag"]].map(([k, l]) => `<option value="${k}"${MSORT.k === k ? " selected" : ""}>${l}</option>`).join("")}</select>
+      ${MSORT.k ? `<button class="btn sm" id="mSortDir" title="Richtung umkehren">${MSORT.d < 0 ? "↓ absteigend" : "↑ aufsteigend"}</button>` : ""}</div>
     ${FLT.mat.t !== "platte" ? `<div class="tblwrap mattbl"><table>${tbl("Stangenware", bars, false)}</table></div>` : ""}
     ${FLT.mat.t !== "stange" ? `<div class="tblwrap mattbl" style="margin-top:12px"><table>${tbl("Plattenware", plates, true)}</table></div>` : ""}
     <p class="hint" data-fnone="mat" hidden style="margin-top:8px">Keine Treffer.</p>
@@ -4313,6 +4845,7 @@ function viewMaterials() {
 }
 $("#main").addEventListener("change", e => {
   if (TAB !== "mat") return;
+  if (e.target.id === "mSort") { MSORT = { k: e.target.value, d: 1 }; localStorage.setItem(TAB_KEY + "-msort", JSON.stringify(MSORT)); render(); return; }
   const t = e.target; if (!t.dataset.m) return;
   const [i, f] = t.dataset.m.split(":"), m = S.materials[+i];
   let v = t.value;
@@ -4324,6 +4857,7 @@ $("#main").addEventListener("change", e => {
 $("#main").addEventListener("click", async e => {
   if (TAB !== "mat") return;
   const t = e.target;
+  if (t.id === "mSortDir") { MSORT.d = -(MSORT.d || 1); localStorage.setItem(TAB_KEY + "-msort", JSON.stringify(MSORT)); render(); return; }
   if (t.dataset.madd) { const art = t.dataset.madd; FLT.mat.q = ""; FLT.mat.t = ""; S.materials.push({ id: uid(), art, werkstoff: "Holz", name: art === "Platte" ? "Neue Platte" : "Neue Latte", profil: "", length: art === "Platte" ? 2500 : 5000, width: art === "Platte" ? 1250 : null, basis: art === "Platte" ? "€/m²" : "€/m", price: null, weight: null, grain: "", zuschlag: null }); saveStamm(); render(); return; }
   if (t.dataset.mdel) {
     const m = S.materials[+t.dataset.mdel];
@@ -4369,7 +4903,7 @@ function viewWerte() {
     const typ = vTyp(k), q = [TYPES[typ]?.label, v.t, v.u, c ? "eigene" : ""].join(" ");
     const head = typ !== lastT ? `<tr class="grp" data-fg="aw"><td colspan="${STEPS.length + 4}">${esc(TYPES[typ]?.label || typ)}</td></tr>` : ""; lastT = typ;
     return head + `<tr data-ft="aw" data-q="${esc(q)}" data-t="${typ}"${hidAttr("aw", q, typ)}><td class="n" style="white-space:nowrap;padding:2px"><button class="icon" data-vmove="${k}:-1" title="nach oben"${i ? "" : " disabled"}>▲</button><button class="icon" data-vmove="${k}:1" title="nach unten"${i < list.length - 1 ? "" : " disabled"}>▼</button></td><td>${c ? `<div class="row" style="gap:4px;flex-wrap:nowrap"><input data-cn="${k}" value="${esc(c.t)}" style="min-width:200px" title="eigene Bauart – rechnet wie ${esc(VARIANTS[c.typ + "." + c.base].t)}"><button class="icon" data-cdel="${k}" title="Bauart löschen">✕</button></div>` : `<input data-vn="${k}" value="${esc(v.t)}" style="min-width:200px" title="Bezeichnung ändern (leer = Vorgabe)">`}</td>
-    <td><select data-vu="${k}">${UNITS.map(u => `<option${u === v.u ? " selected" : ""}>${u}</option>`).join("")}</select></td>${STEPS.map(s => `<td><input data-f="${k}:${s.k}" inputmode="decimal" value="${fmtx(num(S.factors[k][s.k]), 3)}" style="width:70px"></td>`).join("")}
+    <td><select data-vu="${k}">${UNITS.map(u => `<option${u === v.u ? " selected" : ""}>${u}</option>`).join("")}</select></td>${STEPS.map(s => `<td><input data-f="${k}:${s.k}" data-fmin inputmode="decimal" value="${fmtx(Math.round((num(S.factors[k][s.k]) || 0) * 60 * 100) / 100, 2)}" style="width:70px" title="Minuten je ${esc(v.u)}"></td>`).join("")}
      <td><input data-f="${k}:klein" inputmode="decimal" value="${fmtx(num(S.factors[k].klein), 2)}" style="width:70px"></td></tr>`;
   }).join("");
   const XO = xOrder();
@@ -4391,10 +4925,10 @@ function viewWerte() {
   if (WSUB === "aw") body = `<section class="panel">
     <h2>Arbeitswerte</h2>
     ${filterBar("aw", TYPE_CHIPS(), "Suchen: Bauart, Bauteil, Bezug …")}
-    <div class="tblwrap"><table><tr><th></th><th>Bauart</th><th>Bezug (h je …)</th>${STEPS.map(s => `<th>${s.n}</th>`).join("")}<th>Kleinmat. €</th></tr>${rows}</table></div>
+    <div class="tblwrap"><table><tr><th></th><th>Bauart</th><th>Bezug (min je …)</th>${STEPS.map(s => `<th>${s.n}</th>`).join("")}<th>Kleinmat. €</th></tr>${rows}</table></div>
     <p class="hint" data-fnone="aw" hidden style="margin-top:8px">Keine Treffer.</p>
     <div class="row" style="margin-top:10px"><button class="btn" id="btnAddVar">+ Bauart hinzufügen</button><button class="btn" id="btnResetF">Arbeitswerte auf Vorgabe zurücksetzen</button></div>
-    <details style="margin-top:10px"><summary class="muted">Hinweise</summary><p class="hint" style="margin-top:6px">Stunden je Bezugseinheit für jeden Arbeitsschritt. Bezeichnung und Bezug (m², lfm, Stück, Stufe) sind änderbar; mit ▲ ▼ lässt sich die Reihenfolge ändern (bei aktiver Suche / Filter springt die Zeile zum nächsten sichtbaren Eintrag). Neue Bauarten erscheinen direkt unter der ähnlichen Bauart. Die Vorgaben sind nur Platzhalter – bitte durch eigene Erfahrungswerte ersetzen. Die Kleinmaterial-Pauschale ist in € je Bezugseinheit.</p></details>
+    <details style="margin-top:10px"><summary class="muted">Hinweise</summary><p class="hint" style="margin-top:6px">Minuten je Bezugseinheit für jeden Arbeitsschritt (z. B. 9 = 9 min je m²; intern in Stunden gerechnet, 60 min = 1 h). Bezeichnung und Bezug (m², lfm, Stück, Stufe) sind änderbar; mit ▲ ▼ lässt sich die Reihenfolge ändern (bei aktiver Suche / Filter springt die Zeile zum nächsten sichtbaren Eintrag). Neue Bauarten erscheinen direkt unter der ähnlichen Bauart. Die Vorgaben sind nur Platzhalter – bitte durch eigene Erfahrungswerte ersetzen. Die Kleinmaterial-Pauschale ist in € je Bezugseinheit.</p></details>
   </section>`;
   if (WSUB === "xt") body = `<section class="panel">
     <h2>Zeiten für Zusatzfunktionen (Vorgabe)</h2>
@@ -4428,7 +4962,7 @@ function viewWerte() {
 $("#main").addEventListener("change", e => {
   if (TAB !== "werte") return;
   const t = e.target;
-  if (t.dataset.f) { const [k, f] = t.dataset.f.split(":"); S.factors[k][f] = num(t.value) || 0; }
+  if (t.dataset.f) { const [k, f] = t.dataset.f.split(":"); S.factors[k][f] = "fmin" in t.dataset ? (num(t.value) || 0) / 60 : num(t.value) || 0; }
   else if (t.dataset.cn) { const c = S.custom.find(c => c.key === t.dataset.cn); if (c && t.value.trim()) c.t = t.value.trim(); }
   else if (t.dataset.vn) { const k = t.dataset.vn, val = t.value.trim(); if (!val || val === VARIANTS[k].t) delete S.vnames[k]; else S.vnames[k] = val; }
   else if (t.dataset.vu) { S.vunits[t.dataset.vu] = t.value; }
@@ -4534,6 +5068,7 @@ $("#btnSaveAs").onclick = async () => {
   if (hd) { FILE_HANDLES[K.pid] = hd; toast(`Gespeichert als „${hd.name}“. „Speichern“ schreibt ab jetzt in diese Datei.`); }
 };
 $("#btnDesign").onclick = () => openDesign();
+$("#btnKT").onclick = () => kalkTabExport();
 $("#btnOpen").onclick = () => $("#fileOpen").click();
 $("#fileOpen").onchange = async ev => {
   const f = ev.target.files[0]; if (!f) return;
@@ -4580,7 +5115,7 @@ $("#btnCsv").onclick = () => {
     for (const e of pm.bars) row(x.nr, nm, "Stangenware", matName(e.m), e.cnt, e.menge, "lfm", e.z * 100, e.mengeZ, e.anteil ?? "", e.cost);
     for (const e of pm.plates) row(x.nr, nm, "Plattenware", matName(e.m), e.cnt, e.menge, "m²", e.z * 100, e.mengeZ, e.anteil ?? "", e.cost);
     if (x.r.klein) row(x.nr, nm, "Kleinmaterial", "Pauschale", "", "", "", "", "", "", x.r.klein);
-    for (const s of x.p.extra || []) if (s.name || num(s.preis)) row(x.nr, nm, "Sonstiges", s.name, "", num(s.menge) || 0, s.einheit, "", "", "", (num(s.menge) || 0) * (num(s.preis) || 0));
+    for (const s of x.p.extra || []) if (exUsed(s)) row(x.nr, nm, "Sonstiges", exName(s), "", num(s.menge) || 0, exUnit(s), "", "", "", (num(s.menge) || 0) * exPrice(s));
     if (x.r.auf) row(x.nr, nm, "Aufschlag", "Materialaufschlag", "", "", "", "", "", "", x.r.auf);
     row(x.nr, nm, "Summe Material", "", "", "", "", "", "", "", x.r.mat + x.r.klein + x.r.extra + x.r.auf);
   }
@@ -4589,7 +5124,7 @@ $("#btnCsv").onclick = () => {
   row(); row("Gesamtbedarf Plattenware"); row("Material", "Format mm", "Teile", "m² netto", "Zuschlag %", "m² inkl.", "Platten", "€/Platte", "Summe €");
   for (const e of R.plates) row(matName(e.m), e.m.length ? num(e.m.length) + " x " + num(e.m.width) : "", e.cnt, e.m2, e.z * 100, e.m2Z, e.stueck ?? "", pricePiece(e.m), e.cost);
   row(); row("Sonstiges"); row("Kleinmaterial-Pauschale", R.klein);
-  for (const { p, nr } of R.pos) for (const x of p.extra || []) if (x.name) row(`Pos ${nr}: ${x.name}`, (num(x.menge) || 0) * (num(x.preis) || 0));
+  for (const { p, nr } of R.pos) for (const x of p.extra || []) if (exUsed(x)) row(`Pos ${nr}: ${exName(x)}`, (num(x.menge) || 0) * exPrice(x));
   if (R.auf) row("Materialaufschlag", R.auf);
   row(); row("Arbeitszeit (h)"); row("Pos", "Bezeichnung", ...STEPS.map(s => s.n), "Summe h", "Lohn €", "Material €", "Gesamt €");
   for (const { p, nr, r } of R.pos) row(nr, p.name || posTitle(p), ...STEPS.map(s => r.hours[s.k]), r.hSum, r.lohn, r.mat + r.klein + r.extra + r.auf, r.total);
