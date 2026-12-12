@@ -1,7 +1,7 @@
 {
-  "name": "Bauteilkalkulation",
-  "short_name": "Kalkulation",
-  "description": "Materialliste und Arbeitszeit für Wände, Podeste, Treppen und Plattenflächen.",
+  "name": "Verschnittoptimierung",
+  "short_name": "Verschnitt",
+  "description": "Zuschnitt für Stangen und Platten optimieren – mit Schnittplänen und Materialkosten.",
   "lang": "de",
   "id": "./",
   "start_url": "./",
@@ -12,7 +12,7 @@
   "theme_color": "#0F172A",
   "categories": [
     "productivity",
-    "business"
+    "utilities"
   ],
   "icons": [
     {
